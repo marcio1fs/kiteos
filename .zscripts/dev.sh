@@ -120,21 +120,26 @@ if ! command -v bun >/dev/null 2>&1; then
 fi
 
 # ============================================================
-# CRITICAL FIX: Restore JWT_SECRET after start.sh overwrites .env
-# start.sh writes "DATABASE_URL=..." > .env, destroying all other vars
-# ============================================================
+# Ensure JWT_SECRET/NEXTAUTH_SECRET exist in .env, sourced from the
+# environment. Never hardcode secret values in this script.
 log_step_start "Fix .env (JWT_SECRET + NEXTAUTH_SECRET)"
 ENV_FILE="$PROJECT_DIR/.env"
-if ! grep -q "^JWT_SECRET=" "$ENV_FILE" 2>/dev/null; then
-        echo "JWT_SECRET=k1te0s-s3cur3-jwt-pr0duct10n-2024-z-s3cr3t-k3y" >> "$ENV_FILE"
-        echo "Added JWT_SECRET to .env"
-fi
-if ! grep -q "^NEXTAUTH_SECRET=" "$ENV_FILE" 2>/dev/null; then
-        echo "NEXTAUTH_SECRET=k1te0s-s3cur3-nextauth-2024-z-s3cr3t-k3y" >> "$ENV_FILE"
-        echo "Added NEXTAUTH_SECRET to .env"
-fi
-echo ".env contents:"
-cat "$ENV_FILE"
+touch "$ENV_FILE"
+# Secrets must come from the environment (never hardcoded in this script).
+# Generate with: openssl rand -hex 32
+for var in JWT_SECRET NEXTAUTH_SECRET; do
+        if grep -q "^${var}=" "$ENV_FILE"; then
+                continue
+        fi
+        value="${!var:-}"
+        if [ -z "$value" ]; then
+                echo "ERROR: $var is not set in the environment and is missing from .env." >&2
+                echo "Export it before running this script (generate one with: openssl rand -hex 32)" >&2
+                exit 1
+        fi
+        printf '%s=%s\n' "$var" "$value" >> "$ENV_FILE"
+        echo "Added $var to .env (from environment)"
+done
 log_step_end "Fix .env (JWT_SECRET + NEXTAUTH_SECRET)"
 
 log_step_start "bun install"
@@ -157,10 +162,11 @@ const bcrypt = require('bcryptjs');
 const prisma = new PrismaClient();
 async function main() {
   const existing = await prisma.user.findFirst({ where: { email: 'admin@kiteos.com', deleted: false } });
+  if (!existing && !process.env.KITEOS_ADMIN_PASSWORD) { console.log('KITEOS_ADMIN_PASSWORD not set; skipping admin creation'); await prisma.\$disconnect(); return; }
   if (!existing) {
     const office = await prisma.office.findFirst({ where: { active: true, deleted: false } });
     if (office) {
-      const hash = await bcrypt.hash('KiteOS@Admin2024!', 12);
+      const hash = await bcrypt.hash(process.env.KITEOS_ADMIN_PASSWORD, 12);
       await prisma.user.create({
         data: { name: 'Administrador KiteOS', email: 'admin@kiteos.com', password: hash, role: 'OWNER', active: true, deleted: false, officeId: office.id }
       });

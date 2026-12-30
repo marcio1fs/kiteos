@@ -116,6 +116,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // SECURITY FIX (A5): paid plans must go through the Mercado Pago flow
+    // (POST /api/mercadopago/create-subscription), which creates the
+    // subscription as PENDENTE and only activates it after the payment
+    // webhook confirms. Direct creation here is FREE-only, otherwise any
+    // ADMIN/OWNER could grant themselves PREMIUM without paying.
+    if (plan !== 'FREE') {
+      return NextResponse.json(
+        { success: false, error: 'Planos pagos só podem ser contratados pelo fluxo de pagamento (Mercado Pago). Use a tela de assinatura para concluir o pagamento.' },
+        { status: 402 }
+      );
+    }
+
     // SECURITY FIX (#74): Application-level uniqueness check (replaces removed @@unique([officeId]))
     // The DB constraint was removed because it blocked new subscriptions after soft-delete.
     // This check enforces: only one active (non-deleted) subscription per office.
@@ -123,6 +135,9 @@ export async function POST(request: NextRequest) {
       where: {
         officeId,
         deleted: false,
+        // Only a live subscription blocks creating the FREE one; a cancelled
+        // subscription (e.g. after downgrading) must not block it forever.
+        status: { in: ['ATIVA', 'TRIAL', 'PENDENTE', 'INADIMPLENTE'] },
       },
     });
 
@@ -136,7 +151,8 @@ export async function POST(request: NextRequest) {
     const now = new Date();
     const planDetails = PLANS[plan];
     const startDateObj = startDate ? new Date(startDate) : now;
-    const isTrial = !!trialEndDate;
+    // FREE-only here (see A5 above): no trial/paid status can be self-granted.
+    void trialEndDate;
 
     // Calculate billing period
     const currentPeriodStart = startDateObj;
@@ -154,11 +170,11 @@ export async function POST(request: NextRequest) {
       data: {
         officeId,
         plan,
-        status: isTrial ? 'TRIAL' : 'ATIVA',
+        status: 'ATIVA',
         subscriptionCode,
         startDate: startDateObj,
         endDate,
-        trialEndDate: trialEndDate ? new Date(trialEndDate) : null,
+        trialEndDate: null,
         monthlyPrice: planDetails.price,
         currentPeriodStart,
         currentPeriodEnd,
@@ -173,25 +189,6 @@ export async function POST(request: NextRequest) {
         },
       },
     });
-
-    // Generate financial entry automatically for paid plans
-    if (planDetails.price > 0) {
-      await db.financialEntry.create({
-        data: {
-          officeId,
-          type: 'PAGAR',
-          category: 'ASSINATURA',
-          description: `Assinatura Plano ${plan} - KiteOS`,
-          amount: planDetails.price,
-          discount: 0,
-          interest: 0,
-          totalAmount: planDetails.price,
-          status: 'PENDENTE',
-          dueDate: currentPeriodEnd,
-          reference: `SUB-${subscription.id}`,
-        },
-      });
-    }
 
     return NextResponse.json({
       success: true,

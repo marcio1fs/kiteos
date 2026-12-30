@@ -145,6 +145,18 @@ export async function PUT(
         );
       }
 
+      // SECURITY FIX (A5): changing to any paid plan here would grant it
+      // without payment (the subscription keeps its ATIVA status). Paid
+      // plans must go through POST /api/mercadopago/create-subscription,
+      // which sets PENDENTE and only activates after the payment webhook.
+      // Direct change via PUT is downgrade-to-FREE only.
+      if (plan !== 'FREE') {
+        return NextResponse.json(
+          { success: false, error: 'Planos pagos só podem ser contratados pelo fluxo de pagamento (Mercado Pago). Use a tela de assinatura para concluir o pagamento.' },
+          { status: 402 }
+        );
+      }
+
       const currentPlanIndex = PLAN_HIERARCHY.indexOf(existing.plan);
       const newPlanIndex = PLAN_HIERARCHY.indexOf(plan);
       const isUpgrade = newPlanIndex > currentPlanIndex;
@@ -239,6 +251,15 @@ export async function PUT(
       if (status === 'ATIVA' && existing.status !== 'ATIVA') {
         return NextResponse.json(
           { success: false, error: 'Status ATIVA não pode ser definido manualmente. Apenas o webhook de pagamento pode ativar uma assinatura.' },
+          { status: 403 }
+        );
+      }
+
+      // SECURITY FIX (A5): TRIAL also grants plan benefits, so it cannot be
+      // self-granted via PUT either.
+      if (status === 'TRIAL' && existing.status !== 'TRIAL') {
+        return NextResponse.json(
+          { success: false, error: 'Status TRIAL não pode ser definido manualmente.' },
           { status: 403 }
         );
       }

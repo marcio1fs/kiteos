@@ -19,11 +19,13 @@ const PLANS: Record<string, {
   PREMIUM: { maxOS: -1, maxClients: -1, maxParts: -1, aiAccess: true, whatsapp: true, price: 349.90, label: 'Premium' },
 };
 
-// GET /api/admin/subscriptions - Admin dashboard with all subscribers
-// SECURITY FIX: Added authentication and OWNER role requirement
+// GET /api/admin/subscriptions - Admin dashboard scoped to the caller's office
+// SECURITY FIX (A4): there is no platform-level role (only OWNER/ADMIN/EMPLOYEE
+// per office), so this endpoint must never list other offices' subscriptions.
+// Results and stats are scoped to the office in the session token.
 export async function GET(request: NextRequest) {
   try {
-    // SECURITY FIX: Require ADMIN or OWNER authentication
+    // Require ADMIN or OWNER authentication
     const auth = await requireAuth(request, undefined, 'ADMIN');
     if (!auth.payload) {
       return NextResponse.json(
@@ -37,9 +39,12 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status');
     const search = searchParams.get('search');
 
-    // Fetch ALL subscriptions across ALL offices (admin view)
+    // SECURITY FIX (A4): scope to the caller's office only (cross-tenant fix).
+    // Search filters below therefore cannot be used as an oracle for other
+    // offices' CNPJ/e-mail/phone.
     const where: Record<string, unknown> = {
       deleted: false,
+      officeId: auth.payload.officeId,
     };
 
     if (plan) {
@@ -97,17 +102,13 @@ export async function GET(request: NextRequest) {
     const totalSubscribers = subscriptions.length;
     const activeSubscriptions = subscriptions.filter(s => s.status === 'ATIVA' || s.status === 'TRIAL');
 
-    // AUD-C08 FIX: This is a platform admin endpoint — any OWNER from any office
-    // can see ALL subscriptions. This is a cross-tenant data breach.
-    // For now, we redact sensitive PII from other offices.
-
-    // AUD-C08 + AUD-H05 FIX: Convert Decimal to Number for comparisons
+    // Convert Decimal to Number for comparisons
     const payingSubscribers = subscriptions.filter(s => Number(s.monthlyPrice) > 0 && (s.status === 'ATIVA' || s.status === 'TRIAL'));
     const overdueSubscriptions = subscriptions.filter(s => s.status === 'INADIMPLENTE');
     const cancelledSubscriptions = subscriptions.filter(s => s.status === 'CANCELADA');
     const trialSubscriptions = subscriptions.filter(s => s.status === 'TRIAL');
 
-    // AUD-H05 FIX: Convert Decimal to Number in reduce
+    // Convert Decimal to Number in reduce
     const mrr = payingSubscribers.reduce((sum, sub) => sum + Number(sub.monthlyPrice), 0);
 
     // Revenue by plan
@@ -136,7 +137,8 @@ export async function GET(request: NextRequest) {
       { status: 'CANCELADA', label: 'Cancelada', count: subscriptions.filter(s => s.status === 'CANCELADA').length },
     ];
 
-    // AUD-C08 FIX: Redact PII from offices that don't belong to the requesting user
+    // Only the caller's office is returned (scoped above); the isOwnOffice
+    // check is kept as defense-in-depth.
     const userOfficeId = auth.payload.officeId;
     const enrichedSubscriptions = subscriptions.map(sub => {
       const isOwnOffice = sub.officeId === userOfficeId;

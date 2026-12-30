@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useCallback, useState, useEffect } from 'react'
+import { escapeHtml } from '@/lib/print-utils'
 import { useAuthStore, apiFetch } from '@/lib/store'
 import { Button } from '@/components/ui/button'
 import { Printer, X, MessageCircle, Loader2, CheckCircle, AlertTriangle } from 'lucide-react'
@@ -591,7 +592,7 @@ export function ClientInvoiceDoc({ invoice, onClose }: ClientInvoiceDocProps) {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>${title} ${invoice.number} - ${invoice.office.name}</title>
+          <title>${escapeHtml(title)} ${escapeHtml(invoice.number)} - ${escapeHtml(invoice.office.name)}</title>
           <style>
             * {
               margin: 0;

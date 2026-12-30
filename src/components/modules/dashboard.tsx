@@ -20,7 +20,7 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
-import { printReport, buildReportHeader, fmtCurrency } from '@/lib/print-utils'
+import { printReport, buildReportHeader, fmtCurrency, escapeHtml } from '@/lib/print-utils'
 import {
   BarChart,
   Bar,
@@ -269,10 +269,10 @@ export function DashboardModule() {
     let orderRows = ''
     recentOrders.forEach((o) => {
       orderRows += `<tr>
-        <td>${o.number}</td>
-        <td>${o.client.name}</td>
-        <td>${o.vehicle.plate}</td>
-        <td>${statusLabels[o.status] || o.status}</td>
+        <td>${escapeHtml(o.number)}</td>
+        <td>${escapeHtml(o.client.name)}</td>
+        <td>${escapeHtml(o.vehicle.plate)}</td>
+        <td>${escapeHtml(statusLabels[o.status] || o.status)}</td>
         <td class="text-right">${fmtCurrency(o.totalAmount)}</td>
       </tr>`
     })
@@ -287,7 +287,7 @@ export function DashboardModule() {
     let alertRows = ''
     stockAlerts.forEach((a) => {
       alertRows += `<tr>
-        <td>${a.description}</td>
+        <td>${escapeHtml(a.description)}</td>
         <td class="text-center text-red">${a.currentQuantity}</td>
         <td class="text-center">${a.minQuantity}</td>
         <td>${a.severity === 'CRITICAL' ? 'CRÍTICO' : 'ATENÇÃO'}</td>

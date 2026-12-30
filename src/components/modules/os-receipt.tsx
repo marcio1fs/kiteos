@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useCallback, useState, useEffect } from 'react'
+import { escapeHtml } from '@/lib/print-utils'
 import { useAuthStore, apiFetch } from '@/lib/store'
 import { Button } from '@/components/ui/button'
 import { Printer, X, MessageCircle, Loader2, CheckCircle, AlertTriangle } from 'lucide-react'
@@ -477,7 +478,7 @@ export function OSReceipt({ os, office, mode = 'receipt', onClose }: OSReceiptPr
       <!DOCTYPE html>
       <html>
         <head>
-          <title>${os.number} - ${office.name}</title>
+          <title>${escapeHtml(os.number)} - ${escapeHtml(office.name)}</title>
           <style>
             * {
               margin: 0;
