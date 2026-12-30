@@ -36,7 +36,7 @@ import {
   Clock,
   Printer,
 } from 'lucide-react'
-import { printReport, buildReportHeader, fmtCurrency, fmtDate } from '@/lib/print-utils'
+import { printReport, buildReportHeader, fmtCurrency, fmtDate, escapeHtml } from '@/lib/print-utils'
 import {
   AreaChart,
   Area,
@@ -427,11 +427,11 @@ export default function FinancialModule() {
     let rows = ''
     entriesPagar.forEach((e) => {
       rows += `<tr>
-        <td>${e.description}</td>
-        <td>${e.supplier?.nomeFantasia || e.supplier?.razaoSocial || '—'}</td>
+        <td>${escapeHtml(e.description)}</td>
+        <td>${escapeHtml(e.supplier?.nomeFantasia || e.supplier?.razaoSocial || '—')}</td>
         <td class="text-right text-red">${fmtCurrency(e.totalAmount)}</td>
         <td>${fmtDate(e.dueDate)}</td>
-        <td>${e.status}</td>
+        <td>${escapeHtml(e.status)}</td>
       </tr>`
     })
     const total = entriesPagar.reduce((s, e) => s + e.totalAmount, 0)
@@ -456,11 +456,11 @@ export default function FinancialModule() {
     let rows = ''
     entriesReceber.forEach((e) => {
       rows += `<tr>
-        <td>${e.description}</td>
-        <td>${e.category || 'OUTROS'}</td>
+        <td>${escapeHtml(e.description)}</td>
+        <td>${escapeHtml(e.category || 'OUTROS')}</td>
         <td class="text-right text-green">${fmtCurrency(e.totalAmount)}</td>
         <td>${fmtDate(e.dueDate)}</td>
-        <td>${e.status}</td>
+        <td>${escapeHtml(e.status)}</td>
       </tr>`
     })
     const total = entriesReceber.reduce((s, e) => s + e.totalAmount, 0)
@@ -498,7 +498,7 @@ export default function FinancialModule() {
     let rows = ''
     reportData.forEach((row) => {
       rows += `<tr>
-        <td>${row.period}</td>
+        <td>${escapeHtml(row.period)}</td>
         <td class="text-right text-red">${fmtCurrency(row.byType.PAGAR.totalAmount)}</td>
         <td class="text-right text-green">${fmtCurrency(row.byType.RECEBER.totalAmount)}</td>
         <td class="text-right">${fmtCurrency(row.totals.discount)}</td>
@@ -529,8 +529,8 @@ export default function FinancialModule() {
     reportData.forEach((row) => {
       Object.entries(row.categories).forEach(([cat, data]) => {
         catRows += `<tr>
-          <td>${row.period}</td>
-          <td>${cat}</td>
+          <td>${escapeHtml(row.period)}</td>
+          <td>${escapeHtml(cat)}</td>
           <td class="text-right">${fmtCurrency(data.amount)}</td>
           <td class="text-right">${fmtCurrency(data.discount)}</td>
           <td class="text-right">${fmtCurrency(data.interest)}</td>

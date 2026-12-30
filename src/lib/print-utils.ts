@@ -6,6 +6,24 @@
  *   printReport({ title: 'Relatório Financeiro', contentHtml: '<table>...</table>' })
  */
 
+/**
+ * Escapes a value for safe interpolation into print HTML.
+ *
+ * SECURITY FIX (A7): report builders interpolate user-controlled data
+ * (client/mechanic/supplier names, descriptions, plates…) into HTML written
+ * to a same-origin print window, where injected script could read the
+ * access/refresh tokens kept in localStorage. Every user-data interpolation
+ * in a print builder must go through this helper.
+ */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 interface PrintReportOptions {
   /** Title shown in the browser tab and at the top of the printed page */
   title: string
@@ -46,7 +64,7 @@ export function printReport(options: PrintReportOptions) {
     <html lang="pt-BR">
       <head>
         <meta charset="UTF-8" />
-        <title>${title}</title>
+        <title>${escapeHtml(title)}</title>
         <style>
           * {
             margin: 0;
@@ -345,9 +363,9 @@ export function buildReportHeader(title: string, officeName: string, subtitle?: 
 
   return `
     <div class="report-header">
-      <h1>${title}</h1>
-      <p>${officeName}</p>
-      ${subtitle ? `<p>${subtitle}</p>` : ''}
+      <h1>${escapeHtml(title)}</h1>
+      <p>${escapeHtml(officeName)}</p>
+      ${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}
       <p>Gerado em: ${now}</p>
     </div>
   `

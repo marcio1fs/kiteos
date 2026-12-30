@@ -15,7 +15,7 @@ import {
   DollarSign, Calendar, TrendingUp, ChevronLeft, ChevronRight,
   User, CheckCircle2, XCircle, Loader2, Percent, FileText, Printer
 } from 'lucide-react'
-import { printReport, buildReportHeader, fmtCurrency } from '@/lib/print-utils'
+import { printReport, buildReportHeader, fmtCurrency, escapeHtml } from '@/lib/print-utils'
 
 // =============================================
 // TYPES
@@ -288,14 +288,14 @@ export function MechanicsModule() {
       let itemRows = ''
       report.items.forEach((item) => {
         itemRows += `<div class="item-row">
-          <div class="item-desc">${item.description}<br/><span style="font-size:10px;color:#666;">OS ${item.serviceOrder.number} · ${item.serviceOrder.client.name} · ${item.serviceOrder.vehicle.plate}</span></div>
+          <div class="item-desc">${escapeHtml(item.description)}<br/><span style="font-size:10px;color:#666;">OS ${escapeHtml(item.serviceOrder.number)} · ${escapeHtml(item.serviceOrder.client.name)} · ${escapeHtml(item.serviceOrder.vehicle.plate)}</span></div>
           <div class="item-values">${fmtCurrency(item.totalPrice)}<br/><span style="color:#059669;font-size:10px;">${item.commissionPct}% = ${fmtCurrency(item.commissionValue)}</span></div>
         </div>`
       })
       const spLabel = report.mechanic.specialty ? (specialtyLabels[report.mechanic.specialty] || report.mechanic.specialty) : ''
       mechanicCards += `<div class="mechanic-card">
         <div class="mechanic-header">
-          <div><div class="mechanic-name">${report.mechanic.name}</div><div style="font-size:11px;color:#666;">${spLabel} · ${report.mechanic.commissionPct}% comissão</div></div>
+          <div><div class="mechanic-name">${escapeHtml(report.mechanic.name)}</div><div style="font-size:11px;color:#666;">${escapeHtml(spLabel)} · ${report.mechanic.commissionPct}% comissão</div></div>
           <div><div class="commission-value">${fmtCurrency(report.totalCommission)}</div><div style="font-size:10px;color:#666;">${report.totalServices} serviço(s) · ${fmtCurrency(report.totalValue)}</div></div>
         </div>
         ${itemRows || '<div style="text-align:center;color:#999;font-size:11px;padding:8px;">Nenhum serviço finalizado neste período</div>'}

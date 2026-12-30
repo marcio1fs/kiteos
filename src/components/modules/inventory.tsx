@@ -34,7 +34,7 @@ import {
   Warehouse,
   Printer,
 } from 'lucide-react'
-import { printReport, buildReportHeader, fmtCurrency, fmtDate } from '@/lib/print-utils'
+import { printReport, buildReportHeader, fmtCurrency, fmtDate, escapeHtml } from '@/lib/print-utils'
 
 // =============================================
 // TYPES
@@ -517,13 +517,13 @@ export default function InventoryModule() {
     parts.forEach((p) => {
       const status = p.quantity === 0 ? 'Sem estoque' : p.quantity <= p.minQuantity ? 'Estoque baixo' : 'Normal'
       rows += `<tr>
-        <td>${p.sku}</td>
-        <td>${p.description}</td>
+        <td>${escapeHtml(p.sku)}</td>
+        <td>${escapeHtml(p.description)}</td>
         <td class="text-center">${p.quantity}</td>
         <td class="text-center">${p.minQuantity}</td>
         <td class="text-right">${fmtCurrency(p.costPrice)}</td>
         <td class="text-right">${fmtCurrency(p.salePrice)}</td>
-        <td>${p.supplier?.nomeFantasia || p.supplier?.razaoSocial || '—'}</td>
+        <td>${escapeHtml(p.supplier?.nomeFantasia || p.supplier?.razaoSocial || '—')}</td>
         <td>${status}</td>
       </tr>`
     })
@@ -553,13 +553,13 @@ export default function InventoryModule() {
       const sevLabel = a.severity === 'CRITICAL' ? 'CRÍTICO' : 'ATENÇÃO'
       const sevClass = a.severity === 'CRITICAL' ? 'text-red' : 'text-amber'
       rows += `<tr>
-        <td>${a.sku}</td>
-        <td>${a.description}</td>
+        <td>${escapeHtml(a.sku)}</td>
+        <td>${escapeHtml(a.description)}</td>
         <td class="text-center ${sevClass}">${a.currentQuantity}</td>
         <td class="text-center">${a.minQuantity}</td>
         <td class="text-center ${sevClass}">${a.deficit}</td>
         <td class="text-right">${fmtCurrency(a.costPrice)}</td>
-        <td>${a.supplier?.name || '—'}</td>
+        <td>${escapeHtml(a.supplier?.name || '—')}</td>
         <td class="${sevClass}">${sevLabel}</td>
       </tr>`
     })
