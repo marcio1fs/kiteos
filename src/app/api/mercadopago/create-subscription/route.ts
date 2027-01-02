@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { decryptToken } from '@/lib/token-encryption';
+import { getPlatformMpConfig } from '@/lib/platform-mp';
 import MercadoPagoConfig, { Preference } from 'mercadopago';
 import { randomBytes } from 'crypto';
 

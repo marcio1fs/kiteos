@@ -8,6 +8,7 @@ import {
   validatePasswordStrength,
   generateRefreshToken,
   assertJwtSecretConfigured,
+  isPlatformOwnerEmail,
 } from '@/lib/auth';
 import { isValidCNPJ } from '@/lib/server-validators';
 import { checkRateLimit, getClientIdentifier, RATE_LIMITS } from '@/lib/rate-limiter';

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logger } from '@/lib/logger';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, isPlatformOwner } from '@/lib/auth';
 
 // SEC-01 FIX: Replaced verifyToken + getTokenFromHeaders with requireAuth
 export async function GET(request: NextRequest) {
@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
         { status: 404 }
       );
     }
+
+    const platformOwner = await isPlatformOwner(auth.payload);
 
     return NextResponse.json({
       success: true,

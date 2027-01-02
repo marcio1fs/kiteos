@@ -19,6 +19,7 @@ import { AIAssistantModule } from '@/components/modules/ai-assistant'
 import { OfficeProfileModule } from '@/components/modules/office-profile'
 import { PDVModule } from '@/components/modules/pdv'
 import { AdminSubscriptionsModule } from '@/components/modules/admin-subscriptions'
+import { PlatformSettingsModule } from '@/components/modules/platform-settings'
 import { FiscalModule } from '@/components/modules/fiscal'
 import { Loader2 } from 'lucide-react'
 

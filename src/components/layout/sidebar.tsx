@@ -42,6 +42,7 @@ const navItems = [
   { id: 'employees' as const, label: 'Funcionários / Vendedores', icon: UserCheck },
   { id: 'subscriptions' as const, label: 'Planos', icon: CreditCard },
   { id: 'admin-subscriptions' as const, label: 'Admin Assinaturas', icon: Shield },
+  { id: 'platform-settings' as const, label: 'Admin do Sistema', icon: Crown },
   { id: 'notifications' as const, label: 'Notificações', icon: Bell },
   { id: 'ai-assistant' as const, label: 'IA Assistente', icon: Bot },
   { id: 'office-profile' as const, label: 'Perfil Oficina', icon: Settings },
@@ -166,7 +167,7 @@ export function MobileNav() {
             </div>
             <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-1">
               {navItems
-                .filter((item) => item.id !== 'admin-subscriptions' || user?.role === 'ADMIN' || user?.role === 'OWNER')
+                .filter((item) => (item.id === 'platform-settings' ? !!user?.isPlatformOwner : item.id !== 'admin-subscriptions' || user?.role === 'ADMIN' || user?.role === 'OWNER'))
                 .map((item) => {
                   const NavIcon = item.icon
                   const isActive = currentPage === item.id

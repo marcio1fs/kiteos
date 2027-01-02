@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { decryptToken } from '@/lib/token-encryption';
+import { getPlatformMpConfig } from '@/lib/platform-mp';
 
 // ============================================================================
 // SECURITY FIX: Added webhook signature validation (was completely missing!)
@@ -91,7 +92,7 @@ export async function POST(request: NextRequest) {
         // ============================================================================
         // SECURITY FIX: Validate webhook signature with platform-level secret
         // ============================================================================
-        const platformSecret = process.env.MP_PLATFORM_WEBHOOK_SECRET;
+        const platformSecret = platformMp.webhookSecret;
         if (platformSecret) {
           if (!validateWebhookSignature(rawBody, mpSignature, platformSecret)) {
             logger.error('[MP Subscription Webhook] REJECTED: Invalid signature for platform token');
