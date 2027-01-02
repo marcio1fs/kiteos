@@ -17,6 +17,10 @@ function getJwtSecret(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
+export function assertJwtSecretConfigured(): void {
+  getJwtSecret();
+}
+
 let _jwtSecret: Uint8Array | null = null;
 function getSecret(): Uint8Array {
   if (!_jwtSecret) _jwtSecret = getJwtSecret();

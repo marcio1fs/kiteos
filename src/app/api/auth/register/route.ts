@@ -1,12 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logger } from '@/lib/logger';
-import { signToken, hashPassword, auditLog, validatePasswordStrength, generateRefreshToken } from '@/lib/auth';
+import {
+  signToken,
+  hashPassword,
+  auditLog,
+  validatePasswordStrength,
+  generateRefreshToken,
+  assertJwtSecretConfigured,
+} from '@/lib/auth';
 import { isValidCNPJ } from '@/lib/server-validators';
 import { checkRateLimit, getClientIdentifier, RATE_LIMITS } from '@/lib/rate-limiter';
 
 export async function POST(request: NextRequest) {
   try {
+    try {
+      assertJwtSecretConfigured();
+    } catch {
+      logger.error('Register unavailable', { reason: 'JWT_SECRET_CONFIGURATION' });
+      return NextResponse.json(
+        { success: false, error: 'Erro interno do servidor' },
+        { status: 500 }
+      );
+    }
+
     const clientIp = getClientIdentifier(request);
     const rateResult = checkRateLimit(`register:${clientIp}`, RATE_LIMITS.REGISTER);
     if (!rateResult.allowed) {
@@ -216,7 +233,14 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     // SECURITY FIX (#69): Don't log error details that might contain PII
-    logger.error('Register error', { reason: 'REDACTED' });
+    const errorCode = error && typeof error === 'object' && 'code' in error
+      && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+    logger.error('Register error', {
+      reason: error instanceof Error ? error.name : 'UnknownError',
+      ...(errorCode ? { errorCode } : {}),
+    });
     return NextResponse.json(
       { success: false, error: 'Erro interno do servidor' },
       { status: 500 }
