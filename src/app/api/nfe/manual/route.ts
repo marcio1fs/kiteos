@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { createAuditLog } from '@/lib/audit';
 import { isValidCNPJ, isValidNCM, isValidCFOP } from '@/lib/server-validators';
 import { requireAuth } from '@/lib/auth';
-import { calcularIbsCbsItem, round2 } from '@/lib/fiscal/reforma-tributaria';
+import { calcularIbsCbsItem, round2, type CalculoIbsCbs } from '@/lib/fiscal/reforma-tributaria';
 
 export async function POST(request: NextRequest) {
   try {
@@ -204,7 +204,8 @@ export async function POST(request: NextRequest) {
     // Na importação de XML prevalecem os valores do documento do fornecedor;
     // aqui são estimados pelas alíquotas da regra fiscal ou de referência.
     const competencia = new Date(dataEmissao);
-    const itensCalculados = items.map((item: { valorTotal: number }, idx: number) => {
+    const itensCalculados: Array<{ calc: CalculoIbsCbs; valorIs: number; cstIbsCbs: string | null; cClassTrib: string | null }> =
+      items.map((item: { valorTotal: number }, idx: number) => {
       const f = itemFiscal[idx];
       const calc = calcularIbsCbsItem({
         valorOperacao: item.valorTotal,
