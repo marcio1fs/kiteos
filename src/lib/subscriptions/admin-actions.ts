@@ -37,7 +37,7 @@ export function normalizarDiasTrial(dias?: number | null): number {
 /** Nova data de fim do trial: a partir do fim atual (se futuro) ou de agora. */
 export function calcularFimTrial(
   trialEndDate: Date | null | undefined,
-  dias: number | undefined,
+  dias: number | null | undefined,
   agora: Date,
 ): Date {
   const base = trialEndDate && trialEndDate.getTime() > agora.getTime()
