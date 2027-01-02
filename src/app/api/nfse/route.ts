@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { requireAuth, auditLog } from '@/lib/auth';
-import { calculateIssqn, validateNfseData, generateNfseXml, getCurrentCompetencia, ALIQ_ISSQN_PADRAO } from '@/lib/nfse';
+import { calculateIssqn, validateNfseData, generateNfseXml, generateDpsXml, getCurrentCompetencia, ALIQ_ISSQN_PADRAO } from '@/lib/nfse';
 
 // GET /api/nfse - List NFS-e for an office
 export async function GET(request: NextRequest) {
@@ -80,6 +80,11 @@ export async function POST(request: NextRequest) {
       clienteEndereco,
       clienteEmail,
       clientId,
+      // Reforma Tributária (Fase 2): classificação IBS/CBS e padrão nacional
+      nbs,
+      cstIbsCbs,
+      cClassTrib,
+      padraoNacional = false,
     } = body;
 
     if (!officeId) {
@@ -93,6 +98,12 @@ export async function POST(request: NextRequest) {
     if (!auth.payload) {
       return NextResponse.json({ success: false, error: auth.error.message }, { status: auth.error.status });
     }
+
+    // Reforma Tributária: regime da oficina p/ IBS/CBS (Simples dentro do DAS zera)
+    const officeRegime = await db.office.findUnique({
+      where: { id: officeId },
+      select: { regimeTributario: true, ibsCbsForaDoDas: true },
+    });
 
     // Build NFS-e data
     const nfseData = {
@@ -111,6 +122,11 @@ export async function POST(request: NextRequest) {
       clientId,
       serviceOrderId,
       saleId,
+      nbs: nbs || null,
+      cstIbsCbs: cstIbsCbs || null,
+      cClassTrib: cClassTrib || null,
+      regimeTributario: officeRegime?.regimeTributario || null,
+      ibsCbsForaDoDas: officeRegime?.ibsCbsForaDoDas ?? false,
     };
 
     // Validate data
@@ -177,22 +193,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate XML
-    const xmlContent = generateNfseXml({
-      ...nfseData,
-      ...calculos,
-      numero,
-      officeData: {
-        cnpj: office.cnpj,
-        name: office.name,
-        email: office.email,
-        phone: office.phone,
-        address: office.address,
-        city: office.city,
-        state: office.state,
-        zipCode: office.zipCode,
-      },
-    });
+    const officeDataXml = {
+      cnpj: office.cnpj,
+      name: office.name,
+      email: office.email,
+      phone: office.phone,
+      address: office.address,
+      city: office.city,
+      state: office.state,
+      zipCode: office.zipCode,
+    };
+
+    // Generate XML: DPS padrão nacional (Sefin/AdN) ou ABRASF municipal com IBSCBS
+    const xmlContent = padraoNacional
+      ? generateDpsXml({ ...nfseData, ...calculos, numero, officeData: officeDataXml })
+      : generateNfseXml({ ...nfseData, ...calculos, numero, officeData: officeDataXml });
 
     // Create NFS-e record
     const nfse = await db.nfseServico.create({
@@ -212,6 +227,18 @@ export async function POST(request: NextRequest) {
         valorCsll: calculos.valorCsll,
         valorInss: calculos.valorInss,
         valorTotal: calculos.valorTotal,
+        padraoNacional: Boolean(padraoNacional),
+        nbs: nfseData.nbs,
+        cstIbsCbs: nfseData.cstIbsCbs,
+        cClassTrib: nfseData.cClassTrib,
+        baseIbsCbs: calculos.baseIbsCbs,
+        aliqIbsUf: calculos.aliqIbsUf,
+        valorIbsUf: calculos.valorIbsUf,
+        aliqIbsMun: calculos.aliqIbsMun,
+        valorIbsMun: calculos.valorIbsMun,
+        valorIbs: calculos.valorIbs,
+        aliqCbs: calculos.aliqCbs,
+        valorCbs: calculos.valorCbs,
         baseCalculo: calculos.baseCalculo,
         aliqIssqn: nfseData.aliqIssqn,
         clienteCpfCnpj: nfseData.clienteCpfCnpj || null,

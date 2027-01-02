@@ -12,7 +12,7 @@ export interface ObrigacaoFiscal {
   competencia: string
   dataVencimento: Date
   status: 'PENDENTE' | 'ENTREGUE' | 'ATRASADA'
-  tipo: 'SPED_FISCAL' | 'DCTF' | 'GIA' | 'DIRF' | 'DAS' | 'ISSQN'
+  tipo: 'SPED_FISCAL' | 'DCTF' | 'DCTFWEB' | 'GIA' | 'DIRF' | 'DAS' | 'ISSQN'
 }
 
 /**
@@ -61,7 +61,8 @@ export async function getObrigacoesFromService(officeId: string): Promise<Obriga
     }
 
     obrigacoes.push({
-      nome: 'DAS - Simples Nacional',
+      // A partir de 2027 o DAS passa a destacar IBS/CBS (LC 214/2025)
+      nome: date.getFullYear() >= 2027 ? 'DAS - Simples Nacional (c/ IBS/CBS)' : 'DAS - Simples Nacional',
       competencia: competenciaDisplay,
       dataVencimento: dataVencimentoDAS,
       status: statusDAS,
@@ -81,6 +82,22 @@ export async function getObrigacoesFromService(officeId: string): Promise<Obriga
       dataVencimento: dataVencimentoISSQN,
       status: statusISSQN,
       tipo: 'ISSQN',
+    })
+
+    // DCTFWeb (mensal) - dia 15 do mês seguinte (substitui a antiga DCTF/DIRF p/
+    // contribuições previdenciárias e IRRF/CSLL federais)
+    const dataVencimentoDCTFWeb = new Date(date.getFullYear(), date.getMonth() + 1, 15)
+    let statusDCTFWeb: ObrigacaoFiscal['status'] = 'PENDENTE'
+    if (dataVencimentoDCTFWeb < now) {
+      statusDCTFWeb = 'ATRASADA'
+    }
+
+    obrigacoes.push({
+      nome: 'DCTFWeb',
+      competencia: competenciaDisplay,
+      dataVencimento: dataVencimentoDCTFWeb,
+      status: statusDCTFWeb,
+      tipo: 'DCTFWEB',
     })
   }
 

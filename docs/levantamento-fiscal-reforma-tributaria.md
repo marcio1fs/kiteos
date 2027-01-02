@@ -292,3 +292,47 @@ sistema passar a autorizar notas.
 - **Testes**: 14 novos casos (parâmetros, motor 2026 × mar/2027 × 2030 × ZFM ×
   Simples, COD_VER e VL_DOC) — suíte fiscal+parser com 57/57 passando.
   Sem alteração de schema nesta fase (campos já criados na Fase 0).
+
+### Fase 2 — ✅ Implementada (02/01/2027, branch `arena/bd0b7961-kiteos`)
+
+- **Autorização de NF-e na SEFAZ** (`src/lib/nfe/xml-builder.ts`,
+  `src/app/api/client-invoices/[id]/autorizar/route.ts`): monta o XML 4.00
+  pré-assinatura a partir da nota de cliente persistida — grupo `IBSCBS` por
+  item (CST, `cClassTrib`, `gIBSCBSBase` com créditos presumidos, `gIBSUF`,
+  `gIBSMun`, `gCBS`), grupo `IS`, `ICMSTot` + `IBSCBSTot` e `vNF` com
+  IBS/CBS/IS — assina via `signXml` (certificado A1 da oficina) e envia no
+  serviço `NFeAutorizacao4` (indSinc=1, com a URL derivada da consulta por
+  UF em `getAutorizacaoUrl`). Sucesso grava protocolo + XML autorizado
+  (`nfeProc`) e status `AUTORIZADA`; lote 103/104 vira `PROCESSANDO_SEFAZ`
+  (consulta de protocolo pela chave); rejeições (incl. códigos RT
+  1020–1025/1115 adicionados ao dicionário) retornam mensagem amigável.
+  Botão "Autorizar na SEFAZ" na lista de Notas Emitidas.
+- **Cálculo na emissão local**: a criação da nota de cliente (venda PDV e OS)
+  passou a usar o motor por competência por item — PIS/COFINS extintos e IPI
+  zerado a partir de mar/2027, IBS/CBS/IS "por fora" (Simples dentro do DAS
+  zera), classificação da peça (`Part`) complementada pela regra fiscal
+  (`TaxRule`, com NBS) e totais IBSCBSTot persistidos.
+- **DANFE novo leiaute** (`client-invoice-doc.tsx`): seção de impostos com
+  base/valores IBS-UF, IBS-Mun, IBS, CBS e IS, total com IBS/CBS/IS
+  (`vNF`), coluna CST IBS/CBS por item e protocolo/chave da SEFAZ quando
+  autorizada.
+- **NFS-e com IBS/CBS + DPS padrão nacional**: `calculateIssqn` ganhou
+  IBS/CBS por fora (ISS com fator de transição, PIS/COFINS extintos em
+  mar/2027); rotas `POST /api/nfse` e `/from-os` aceitam `nbs`, `cstIbsCbs`,
+  `cClassTrib` e `padraoNacional` — o XML ABRASF municipal passa a incluir o
+  bloco IBSCBS e, com `padraoNacional=true`, é gerada a DPS leiaute 1.02
+  (NT 009/2026: `finNFSe` na raiz, CST/`cClassTrib` em `IBSCBS/valores/trib`)
+  via `generateDpsXml`. A transmissão à Sefin Nacional/ADN ainda depende de
+  homologação + dados cadastrais completos (IBGE, cIndOp, assinatura).
+- **Split payment** (`src/lib/fiscal/split-payment.ts` +
+  `venda-fiscal.ts`): cálculo facultativo B2B Pix/boleto a partir de
+  mar/2027 (fora PF, cartões e dinheiro); PDV e pagamento posterior persistem
+  `valorSplit`/`valorLiquido` na venda e no lançamento financeiro, exibidos
+  no recibo do PDV. Sem execução de repasse (registro/simulação estruturada).
+- **Calendário de obrigações**: DAS passa a indicar IBS/CBS a partir de 2027
+  e nova obrigação mensal DCTFWeb (dia 15).
+- **Schema**: `ClientInvoice.xmlAutorizado`, `NfseServico.padraoNacional`,
+  `Sale`/`FinancialEntry.valorSplit` + `valorLiquido` (defaults seguros).
+- **Testes**: 21 novos casos (split ×7, NFS-e/DPS ×4, XML/envelope/parser de
+  autorização ×10) — suíte executável local com 114/114 passando (2 suítes
+  antigas exigem deps não instaladas no sandbox: `jose`/`node-forge`).

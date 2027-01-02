@@ -16,6 +16,8 @@ interface PdvReceiptProps {
     status: string
     discount: number
     totalAmount: number
+    valorSplit?: number | null
+    valorLiquido?: number | null
     paymentMethod?: string | null
     paidAt?: string | null
     createdAt: string
@@ -253,6 +255,20 @@ function ReceiptContent({ sale, office }: Omit<PdvReceiptProps, 'onClose'>) {
         <span>TOTAL:</span>
         <span>{formatCurrency(sale.totalAmount)}</span>
       </div>
+
+      {/* Split payment (Fase 2): tributos separados na liquidação Pix/boleto B2B */}
+      {(sale.valorSplit || 0) > 0 && (
+        <div style={{ marginTop: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#555' }}>
+            <span>Tributos IBS/CBS/IS (split):</span>
+            <span>-{formatCurrency(sale.valorSplit || 0)}</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600 }}>
+            <span>Líquido recebido:</span>
+            <span>{formatCurrency(sale.valorLiquido ?? sale.totalAmount - (sale.valorSplit || 0))}</span>
+          </div>
+        </div>
+      )}
 
       {/* Payment info */}
       {isPaid && sale.paymentMethod && (

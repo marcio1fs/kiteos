@@ -4,9 +4,9 @@
  * Com retry automático, timeout e tratamento de erros
  */
 
-import { getSefazEndpoint, getUfFromChave, type Ambiente } from './endpoints'
-import { buildConsultaProtocoloEnvelope, buildDownloadNfeEnvelope, buildStatusServicoEnvelope } from './soap-builder'
-import { parseConsultaProtocoloResponse, parseDownloadNfeResponse, parseStatusServicoResponse, mapSefazErrorToFriendly, type SefazConsultaResult, type SefazDownloadResult } from './response-parser'
+import { getSefazEndpoint, getUfFromChave, getAutorizacaoUrl, type Ambiente } from './endpoints'
+import { buildConsultaProtocoloEnvelope, buildDownloadNfeEnvelope, buildStatusServicoEnvelope, buildAutorizacaoEnvelope } from './soap-builder'
+import { parseConsultaProtocoloResponse, parseDownloadNfeResponse, parseStatusServicoResponse, parseAutorizacaoResponse, mapSefazErrorToFriendly, type SefazConsultaResult, type SefazDownloadResult, type SefazAutorizacaoResult } from './response-parser'
 import { sefazSoapRequest } from './mtls-client'
 
 // Configurações
@@ -36,6 +36,15 @@ export interface SefazConsultaResponse {
 export interface SefazDownloadResponse {
   success: boolean
   data?: SefazDownloadResult
+  error?: string
+  friendlyError?: string
+  tempoResposta?: number
+  tentativas: number
+}
+
+export interface SefazAutorizacaoResponse {
+  success: boolean
+  data?: SefazAutorizacaoResult
   error?: string
   friendlyError?: string
   tempoResposta?: number
@@ -307,4 +316,104 @@ function isRetryableError(cStat: string): boolean {
 
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * Autorização de NF-e na SEFAZ (NFeAutorizacao4).
+ * Envia UM lote com a NF-e já assinada (indSinc=1). Rejeições de negócio
+ * (cStat >= 200, ex.: 215 schema, 204 duplicidade, 1020-1025/1115 RT) não
+ * são retentadas; erros de infraestrutura (HTTP/timeout/108/109) sim —
+ * reenviar a mesma chave é seguro (a SEFAZ responde 204 se já autorizada).
+ */
+export async function autorizarNfe(
+  nfeXmlAssinado: string,
+  config: SefazClientConfig & { idLote?: string; indSinc?: 0 | 1 }
+): Promise<SefazAutorizacaoResponse> {
+  const startTime = Date.now()
+  const maxRetries = config.maxRetries ?? MAX_RETRIES
+  const timeout = config.timeout ?? TIMEOUT_MS
+  const indSinc = config.indSinc ?? 1
+
+  if (!config.uf) {
+    return {
+      success: false,
+      error: 'UF do emitente é obrigatória para autorização de NF-e',
+      friendlyError: 'Não foi possível determinar a UF do emitente',
+      tentativas: 0,
+    }
+  }
+
+  const url = getAutorizacaoUrl(config.uf, config.ambiente)
+  const idLote = config.idLote || String(Date.now()).slice(-15)
+  const soapEnvelope = buildAutorizacaoEnvelope(nfeXmlAssinado, config.ambiente, config.uf, idLote, indSinc)
+
+  let lastError: string | null = null
+  let lastFriendlyError: string | null = null
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await sefazSoapRequest({
+        url,
+        body: soapEnvelope,
+        soapAction: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote',
+        pfx: config.pfx,
+        passphrase: config.passphrase,
+        timeoutMs: timeout,
+      })
+
+      if (!response.ok) {
+        lastError = `HTTP ${response.status}: ${response.statusText}`
+        lastFriendlyError = response.status === 503
+          ? 'SEFAZ indisponível no momento. Tente novamente em alguns minutos'
+          : response.status === 403
+            ? 'Certificado digital não autorizado para este webservice'
+            : `Erro na comunicação com SEFAZ (HTTP ${response.status})`
+        if (attempt < maxRetries) {
+          await delay(RETRY_DELAY_MS * attempt)
+          continue
+        }
+        break
+      }
+
+      const result = parseAutorizacaoResponse(response.body)
+      const tempoResposta = Date.now() - startTime
+
+      // Rejeição de negócio: não retenta (ex.: schema, duplicidade, RT)
+      if (!result.autorizada && result.cStat && !['103', '104'].includes(result.cStat) && !isRetryableError(result.cStat)) {
+        return {
+          success: false,
+          data: result,
+          error: `${result.cStat} - ${result.xMotivo}`,
+          friendlyError: mapSefazErrorToFriendly(result.cStat, result.xMotivo),
+          tempoResposta,
+          tentativas: attempt,
+        }
+      }
+
+      return {
+        success: result.autorizada,
+        data: result,
+        tempoResposta,
+        tentativas: attempt,
+      }
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError'
+      lastError = isTimeout ? `Timeout após ${timeout}ms` : err instanceof Error ? err.message : 'Erro desconhecido'
+      lastFriendlyError = isTimeout
+        ? 'Tempo de resposta da SEFAZ excedido'
+        : 'Erro de comunicação com a SEFAZ'
+      if (attempt < maxRetries) {
+        await delay(RETRY_DELAY_MS * attempt)
+        continue
+      }
+    }
+  }
+
+  return {
+    success: false,
+    error: lastError || 'Erro desconhecido',
+    friendlyError: lastFriendlyError || 'Erro na comunicação com SEFAZ',
+    tempoResposta: Date.now() - startTime,
+    tentativas: maxRetries,
+  }
 }

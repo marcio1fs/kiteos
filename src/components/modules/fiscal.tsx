@@ -112,7 +112,7 @@ interface ObrigacaoFiscal {
   competencia: string
   dataVencimento: string
   status: 'PENDENTE' | 'ENTREGUE' | 'ATRASADA'
-  tipo: 'SPED_FISCAL' | 'DCTF' | 'GIA' | 'DIRF' | 'DAS' | 'ISSQN'
+  tipo: 'SPED_FISCAL' | 'DCTF' | 'DCTFWEB' | 'GIA' | 'DIRF' | 'DAS' | 'ISSQN'
 }
 
 interface NfseItem {

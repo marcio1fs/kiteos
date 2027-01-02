@@ -940,6 +940,14 @@ export function mapSefazErrorToFriendly(cStat: string, xMotivo: string): string 
     '996': 'Rejeição: NF-e com CPF/CNPJ diferente do pedido de inutilização',
     '997': 'Rejeição: NF-e com CPF/CNPJ diferente do pedido de cancelamento',
     '998': 'Rejeição: NF-e com CPF/CNPJ diferente do pedido de consulta',
+    // Reforma Tributária (NT 2025.002-RTC) — grupo IBSCBS/IS
+    '1020': 'Rejeição: Grupo IBSCBS inválido ou divergente (Reforma Tributária)',
+    '1021': 'Rejeição: CST IBS/CBS inválida ou divergente da cClassTrib informada',
+    '1022': 'Rejeição: cClassTrib IBS/CBS inválida ou inexistente',
+    '1023': 'Rejeição: Base de cálculo do IBS/CBS divergente',
+    '1024': 'Rejeição: Alíquota/valores do IBS/CBS divergentes',
+    '1025': 'Rejeição: Totais IBSCBSTot divergentes (vIBS/vCBS/vIS)',
+    '1115': 'Rejeição: Grupo IBSCBS obrigatório não informado (Reforma Tributária)',
     // Note: '999' is intentionally NOT mapped here — it is not a real SEFAZ code.
     // For unknown/unmapped cStats, we fall back to returning the raw xMotivo from SEFAZ.
   }
@@ -950,4 +958,50 @@ export function mapSefazErrorToFriendly(cStat: string, xMotivo: string): string 
     return errorMap[cStat];
   }
   return xMotivo || `Código SEFAZ ${cStat}: resposta não mapeada`;
+}
+
+// =============================================
+// AUTORIZAÇÃO DE NF-e (retEnviNFe)
+// =============================================
+
+export interface SefazAutorizacaoResult {
+  /** cStat do lote (100 autorizada, 103/104 lote processando, demais = rejeição) */
+  cStat: string
+  xMotivo: string
+  /** Número do recibo (cStat 103/104) */
+  nRecibo: string | null
+  /** Protocolo de autorização (quando cStat 100, dentro do protNFe) */
+  protocolo: string | null
+  dhRecbto: string | null
+  chNFe: string
+  autorizada: boolean
+  /** Bloco protNFe da resposta (quando presente) */
+  protNfeXml: string | null
+}
+
+/**
+ * Interpreta a resposta do serviço NFeAutorizacao4 (retEnviNFe).
+ * Com indSinc=1 e autorização, o protNFe vem aninhado no retorno.
+ */
+export function parseAutorizacaoResponse(soapResponse: string): SefazAutorizacaoResult {
+  const retEnviNFe = extractBlock(soapResponse, 'retEnviNFe') || soapResponse
+  const protBlock = extractBlock(retEnviNFe, 'protNFe')
+  const infProt = protBlock ? (extractBlock(protBlock, 'infProt') || protBlock) : null
+
+  const cStatLote = extractValue(retEnviNFe, 'cStat') || ''
+  const cStatProt = infProt ? extractValue(infProt, 'cStat') : null
+
+  // Autorizada: protNFe com cStat 100/150 — ou o próprio lote com cStat 100
+  const autorizada = !!infProt && (cStatProt === '100' || cStatProt === '150')
+
+  return {
+    cStat: autorizada ? (cStatProt || '100') : cStatLote,
+    xMotivo: (infProt ? extractValue(infProt, 'xMotivo') : null) || extractValue(retEnviNFe, 'xMotivo') || '',
+    nRecibo: extractValue(retEnviNFe, 'nRec') || extractValue(retEnviNFe, 'nRecibo'),
+    protocolo: infProt ? extractValue(infProt, 'nProt') : null,
+    dhRecbto: infProt ? extractValue(infProt, 'dhRecbto') : extractValue(retEnviNFe, 'dhRecbto'),
+    chNFe: (infProt ? extractValue(infProt, 'chNFe') : null) || extractValue(retEnviNFe, 'chNFe') || '',
+    autorizada,
+    protNfeXml: protBlock ? `<protNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">${protBlock}</protNFe>` : null,
+  }
 }

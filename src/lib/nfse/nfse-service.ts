@@ -8,6 +8,7 @@
  */
 
 import { randomBytes } from 'crypto'
+import { calcularIbsCbsItem, parametrosPorCompetencia, round2 } from '../fiscal/reforma-tributaria'
 
 // =============================================
 // TYPES
@@ -26,6 +27,12 @@ export interface NfseServicoData {
   clienteNome?: string
   clienteEndereco?: string
   clienteEmail?: string
+  // Reforma Tributária (Fase 2): classificação IBS/CBS do serviço
+  nbs?: string | null
+  cstIbsCbs?: string | null
+  cClassTrib?: string | null
+  regimeTributario?: string | null
+  ibsCbsForaDoDas?: boolean
   clientId?: string
   serviceOrderId?: string
   saleId?: string
@@ -34,6 +41,16 @@ export interface NfseServicoData {
 export interface IssqnCalculation {
   baseCalculo: number
   valorIssqn: number
+  // Reforma Tributária (Fase 2): IBS/CBS "por fora" sobre a base do serviço
+  baseIbsCbs: number
+  aliqIbsUf: number
+  valorIbsUf: number
+  aliqIbsMun: number
+  valorIbsMun: number
+  valorIbs: number
+  aliqCbs: number
+  valorCbs: number
+  dentroDoDas: boolean
   valorPis: number
   valorCofins: number
   valorIr: number
@@ -92,16 +109,24 @@ export const IR_THRESHOLD = 0
 export function calculateIssqn(data: NfseServicoData): IssqnCalculation {
   const baseCalculo = Math.max(0, data.valorServicos - data.valorDeducoes)
 
-  // ISSQN - só calcula se tributação for ISSQN
+  // Reforma Tributária: parâmetros da competência (transição ICMS/ISS e
+  // extinção PIS/COFINS a partir de mar/2027)
+  const parametros = parametrosPorCompetencia(`${data.competencia}-01`)
+
+  // ISSQN - só calcula se tributação for ISSQN (fator de transição 2029-2032)
   const valorIssqn = data.tipoTributacao === 'ISSQN'
-    ? Math.round(baseCalculo * (data.aliqIssqn / 100) * 100) / 100
+    ? round2(baseCalculo * ((data.aliqIssqn * parametros.fatorIss) / 100))
     : 0
 
-  // PIS - 0.65% sobre valor dos serviços (regime lucro presumido)
-  const valorPis = Math.round(data.valorServicos * 0.0065 * 100) / 100
+  // PIS - 0.65% sobre valor dos serviços (regime lucro presumido; extinto mar/2027)
+  const valorPis = parametros.pisCofinsAtivos
+    ? Math.round(data.valorServicos * 0.0065 * 100) / 100
+    : 0
 
-  // COFINS - 3% sobre valor dos serviços (regime lucro presumido)
-  const valorCofins = Math.round(data.valorServicos * 0.03 * 100) / 100
+  // COFINS - 3% sobre valor dos serviços (regime lucro presumido; extinto mar/2027)
+  const valorCofins = parametros.pisCofinsAtivos
+    ? Math.round(data.valorServicos * 0.03 * 100) / 100
+    : 0
 
   // IR - 4.8% sobre valor dos serviços (lucro presumido)
   const valorIr = data.valorServicos > IR_THRESHOLD
@@ -117,9 +142,28 @@ export function calculateIssqn(data: NfseServicoData): IssqnCalculation {
   // Valor total líquido
   const valorTotal = Math.round((data.valorServicos - data.valorDeducoes) * 100) / 100
 
+  // IBS/CBS "por fora" (Fase 2): base = valor do serviço; Simples dentro do
+  // DAS zera o destaque; CST isenta (400/410) também zera.
+  const ibsCbs = calcularIbsCbsItem({
+    valorOperacao: baseCalculo,
+    regimeTributario: data.regimeTributario,
+    ibsCbsForaDoDas: data.ibsCbsForaDoDas,
+    competencia: `${data.competencia}-01`,
+    cstIbsCbs: data.cstIbsCbs,
+  })
+
   return {
     baseCalculo,
     valorIssqn,
+    baseIbsCbs: ibsCbs.base,
+    aliqIbsUf: ibsCbs.aliqIbsUf,
+    valorIbsUf: ibsCbs.valorIbsUf,
+    aliqIbsMun: ibsCbs.aliqIbsMun,
+    valorIbsMun: ibsCbs.valorIbsMun,
+    valorIbs: ibsCbs.valorIbs,
+    aliqCbs: ibsCbs.aliqCbs,
+    valorCbs: ibsCbs.valorCbs,
+    dentroDoDas: ibsCbs.dentroDoDas,
     valorPis,
     valorCofins,
     valorIr,
@@ -279,6 +323,19 @@ export function generateNfseXml(
           <BaseCalculo>${nfse.baseCalculo.toFixed(2)}</BaseCalculo>
           <Aliquota>${nfse.aliqIssqn.toFixed(4)}</Aliquota>
           <ValorIssqn>${nfse.valorIssqn.toFixed(2)}</ValorIssqn>
+          ${nfse.cstIbsCbs || nfse.valorIbs > 0 || nfse.valorCbs > 0 ? `<IBSCBS>
+            <CST>${escapeXml(nfse.cstIbsCbs || '000')}</CST>
+            ${nfse.cClassTrib ? `<cClassTrib>${escapeXml(nfse.cClassTrib)}</cClassTrib>` : ''}
+            ${nfse.nbs ? `<NBS>${escapeXml(nfse.nbs)}</NBS>` : ''}
+            <ValorBC>${nfse.baseIbsCbs.toFixed(2)}</ValorBC>
+            <AliqIBSUF>${nfse.aliqIbsUf.toFixed(4)}</AliqIBSUF>
+            <ValorIBSUF>${nfse.valorIbsUf.toFixed(2)}</ValorIBSUF>
+            <AliqIBSMun>${nfse.aliqIbsMun.toFixed(4)}</AliqIBSMun>
+            <ValorIBSMun>${nfse.valorIbsMun.toFixed(2)}</ValorIBSMun>
+            <ValorIBS>${nfse.valorIbs.toFixed(2)}</ValorIBS>
+            <AliqCBS>${nfse.aliqCbs.toFixed(4)}</AliqCBS>
+            <ValorCBS>${nfse.valorCbs.toFixed(2)}</ValorCBS>
+          </IBSCBS>` : ''}
         </Valores>
         <ItemListaServico>${escapeXml(nfse.itemListaServico)}</ItemListaServico>
         <Discriminacao>${escapeXml(nfse.discriminacao)}</Discriminacao>
@@ -380,4 +437,100 @@ export function formatNfseCurrency(value: number): string {
 export function getServicoDescricao(codigo: string): string {
   const servico = SERVICOS_OFICINA.find(s => s.codigo === codigo)
   return servico?.descricao || 'Serviço não identificado'
+}
+
+// =============================================
+// DPS — NFS-e PADRÃO NACIONAL (Sefin Nacional / ADN)
+// =============================================
+
+export interface DpsNfseInput extends NfseServicoData, IssqnCalculation {
+  officeData: OfficeData
+  /** 1=Produção, 2=Homologação (default: 2) */
+  tpAmb?: 1 | 2
+  /** Código IBGE do município do prestador (7 dígitos) — quando conhecido */
+  codigoMunicipioPrestador?: string | null
+  /** CST IBS/CBS (3 dígitos) — default '000' (tributação integral) */
+  cstIbsCbsDps?: string | null
+  /** cClassTrib IBS/CBS (6 dígitos) */
+  cClassTribDps?: string | null
+}
+
+/**
+ * Gera a DPS (Declaração de Prestação de Serviço) no leiaute padrão nacional
+ * v1.02 (NT SE/CGNFS-e nº 009/2026), com o grupo IBSCBS no fim do infDPS:
+ * CST/cClassTrib direto em IBSCBS/valores/trib e finNFSe na raiz do infDPS.
+ *
+ * A transmissão à Sefin Nacional/ADN exige homologação e dados cadastrais
+ * completos (código IBGE do município, cIndOp do Anexo C, inscrição municipal
+ * e assinatura do prestador) — por isso os campos desconhecidos são omitidos
+ * e o `Id` usa zeros nesses trechos. O documento gerado serve para revisão
+ * e armazenamento; o cálculo IBS/CBS já é persistido na NFS-e ativa.
+ */
+export function generateDpsXml(input: DpsNfseInput): string {
+  const tpAmb = input.tpAmb ?? 2
+  const competenciaIso = `${input.competencia}-01`
+  const anoMes = input.competencia.replace('-', '')
+  const inscFedPrest = (input.officeData.cnpj || '').replace(/\s/g, '')
+  const tpInsc = inscFedPrest.length === 14 ? '2' : '1'
+  const insc14 = inscFedPrest.padStart(14, '0').slice(-14)
+  const cMunPrest = (input.codigoMunicipioPrestador || '0000000').replace(/\D/g, '').padStart(7, '0')
+  const nDps = String(parseInt(input.numero, 10) || 1).padStart(13, '0')
+  const codNum = randomBytes(5).toString('hex').toUpperCase().slice(0, 9).padStart(9, '0')
+  const dpsId = `DPS${cMunPrest}${tpInsc}${insc14}${nDps}${anoMes}${codNum}0`
+
+  const clienteDoc = input.clienteCpfCnpj ? input.clienteCpfCnpj.replace(/\s/g, '') : ''
+  const cst = (input.cstIbsCbsDps || input.cstIbsCbs || '000').padStart(3, '0')
+  const cClass = input.cClassTribDps || input.cClassTrib
+
+  // Simples Nacional: regime de apuração IBS/CBS (1=dentro do DAS, 3=fora)
+  const simples = (input.regimeTributario || '').toUpperCase().includes('SIMPLES') && !input.ibsCbsForaDoDas
+  const regTrib = simples
+    ? `<regTrib><regApIBSCBSSN>1</regApIBSCBSSN></regTrib>`
+    : ''
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">
+  <infDPS Id="${escapeXml(dpsId)}">
+    <tpAmb>${tpAmb}</tpAmb>
+    <finNFSe>0</finNFSe>
+    <dCompetencia>${competenciaIso}</dCompetencia>
+    <prest>
+      <cNPPrest>${escapeXml(inscFedPrest)}</cNPPrest>
+      ${input.officeData.inscricaoMunicipal ? `<IM>${escapeXml(input.officeData.inscricaoMunicipal)}</IM>` : ''}
+      ${cMunPrest !== '0000000' ? `<cMunPrest>${cMunPrest}</cMunPrest>` : ''}
+      <xNome>${escapeXml(input.officeData.name)}</xNome>
+      ${regTrib}
+    </prest>
+    ${clienteDoc || input.clienteNome ? `<toma>
+      ${clienteDoc ? `<cNPtoma>${escapeXml(clienteDoc)}</cNPtoma>` : ''}
+      ${input.clienteNome ? `<xNome>${escapeXml(input.clienteNome)}</xNome>` : ''}
+    </toma>` : ''}
+    <indDest>0</indDest>
+    <serv>
+      <cServ>${escapeXml(input.itemListaServico)}</cServ>
+      ${input.nbs ? `<cNBS>${escapeXml(input.nbs)}</cNBS>` : ''}
+      <xDescServ>${escapeXml(input.discriminacao)}</xDescServ>
+      <vServPrest>
+        <vReceb>${input.valorServicos.toFixed(2)}</vReceb>
+        ${input.valorDeducoes > 0 ? `<vDed>${input.valorDeducoes.toFixed(2)}</vDed>` : ''}
+      </vServPrest>
+      <trib>
+        <ISSQN>
+          <cIndISSQN>${input.tipoTributacao === 'ISSQN' ? 1 : 3}</cIndISSQN>
+          <pISSQN>${(input.aliqIssqn).toFixed(4)}</pISSQN>
+          <vISSQN>${input.valorIssqn.toFixed(2)}</vISSQN>
+        </ISSQN>
+      </trib>
+    </serv>
+    <IBSCBS>
+      <valores>
+        <trib>
+          <CST>${escapeXml(cst)}</CST>
+          ${cClass ? `<cClassTrib>${escapeXml(cClass)}</cClassTrib>` : ''}
+        </trib>
+        <vBC>${input.baseIbsCbs.toFixed(2)}</vBC>
+      </valores>
+    </IBSCBS>
+  </infDPS>
+</DPS>`
 }

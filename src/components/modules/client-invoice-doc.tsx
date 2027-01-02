@@ -26,6 +26,15 @@ interface ClientInvoiceItem {
   valorIpi: number
   valorPis: number
   valorCofins: number
+  // Reforma Tributária (Fase 2) — CST/classificação e valores IBS/CBS/IS
+  cstIbsCbs?: string | null
+  cClassTrib?: string | null
+  baseIbsCbs?: number
+  valorIbsUf?: number
+  valorIbsMun?: number
+  valorIbs?: number
+  valorCbs?: number
+  valorIs?: number
 }
 
 export interface ClientInvoiceData {
@@ -57,6 +66,14 @@ export interface ClientInvoiceData {
   valorIpi: number
   valorPis: number
   valorCofins: number
+  // Reforma Tributária (Fase 2) — totais IBSCBSTot + protocolo SEFAZ
+  baseIbsCbs?: number
+  valorIbsUf?: number
+  valorIbsMun?: number
+  valorIbs?: number
+  valorCbs?: number
+  valorIs?: number
+  protocoloAutorizacao?: string | null
   observacao: string | null
   motivoCancelamento: string | null
   saleId: string | null
@@ -142,6 +159,8 @@ function InvoiceDocumentContent({ invoice }: { invoice: ClientInvoiceData }) {
   const office = invoice.office
   const isVenda = invoice.type === 'VENDA'
   const isCancelled = invoice.status === 'CANCELADA'
+  const temIbsCbs = (invoice.valorIbs || 0) > 0 || (invoice.valorCbs || 0) > 0 || (invoice.valorIs || 0) > 0
+  const temCstIbsCbs = invoice.items.some((i) => i.cstIbsCbs)
   const title = isVenda ? 'NOTA FISCAL DE VENDA' : 'NOTA FISCAL DE SERVIÇO'
   const sourceDoc = isVenda ? invoice.sale : invoice.serviceOrder
 
@@ -364,6 +383,9 @@ function InvoiceDocumentContent({ invoice }: { invoice: ClientInvoiceData }) {
                   <th style={{ ...tableHeaderStyle, width: '52px' }}>IPI</th>
                 </>
               )}
+              {temCstIbsCbs && (
+                <th style={{ ...tableHeaderStyle, width: '64px' }}>CST IBS/CBS</th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -387,6 +409,9 @@ function InvoiceDocumentContent({ invoice }: { invoice: ClientInvoiceData }) {
                     <td style={{ ...tableCellStyle, textAlign: 'right' }}>{item.valorIcms > 0 ? formatCurrency(item.valorIcms) : '—'}</td>
                     <td style={{ ...tableCellStyle, textAlign: 'right' }}>{item.valorIpi > 0 ? formatCurrency(item.valorIpi) : '—'}</td>
                   </>
+                )}
+                {temCstIbsCbs && (
+                  <td style={{ ...tableCellStyle, textAlign: 'center', fontFamily: 'monospace' }}>{item.cstIbsCbs || '—'}</td>
                 )}
               </tr>
             ))}
@@ -422,6 +447,34 @@ function InvoiceDocumentContent({ invoice }: { invoice: ClientInvoiceData }) {
               <span style={{ color: '#888' }}>Valor COFINS: </span>
               <strong>{formatCurrency(invoice.valorCofins)}</strong>
             </div>
+            {temIbsCbs && (
+              <>
+                <div>
+                  <span style={{ color: '#888' }}>Base IBS/CBS: </span>
+                  <strong>{formatCurrency(invoice.baseIbsCbs || 0)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#888' }}>IBS-UF: </span>
+                  <strong>{formatCurrency(invoice.valorIbsUf || 0)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#888' }}>IBS-Mun: </span>
+                  <strong>{formatCurrency(invoice.valorIbsMun || 0)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#888' }}>IBS: </span>
+                  <strong>{formatCurrency(invoice.valorIbs || 0)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#888' }}>CBS: </span>
+                  <strong>{formatCurrency(invoice.valorCbs || 0)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#888' }}>IS: </span>
+                  <strong>{formatCurrency(invoice.valorIs || 0)}</strong>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -446,9 +499,24 @@ function InvoiceDocumentContent({ invoice }: { invoice: ClientInvoiceData }) {
               <span>Total:</span>
               <span style={{ color: isCancelled ? '#dc2626' : '#059669' }}>{formatCurrency(invoice.totalAmount)}</span>
             </div>
+            {temIbsCbs && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginTop: '2px' }}>
+                <span style={{ color: '#888' }}>Total c/ IBS/CBS/IS:</span>
+                <span style={{ fontWeight: 600 }}>{formatCurrency(invoice.totalAmount + (invoice.valorIbs || 0) + (invoice.valorCbs || 0) + (invoice.valorIs || 0))}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
+
+      {/* ===== SEFAZ PROTOCOL (Fase 2) ===== */}
+      {invoice.protocoloAutorizacao && (
+        <div style={{ fontSize: '11px', marginBottom: '8px', color: '#555', position: 'relative', zIndex: 1 }}>
+          <span style={{ color: '#888' }}>Protocolo de autorização SEFAZ: </span>
+          <strong>{invoice.protocoloAutorizacao}</strong>
+          {invoice.chave ? <span> · Chave: {invoice.chave}</span> : null}
+        </div>
+      )}
 
       {/* ===== SOURCE DOCUMENT ===== */}
       {sourceDoc && (

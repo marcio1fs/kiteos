@@ -126,6 +126,47 @@ export function buildStatusServicoEnvelope(
 }
 
 /**
+ * SOAP envelope para Autorização de NF-e (nfeAutorizacaoLote)
+ * Serviço: NFeAutorizacao4 — enviNFe com a NF-e já assinada.
+ * indSinc=1 (síncrono): a resposta traz o protNFe quando autorizada (cStat 100);
+ * indSinc=0 retorna apenas o recibo (cStat 103) para consulta posterior.
+ */
+export function buildAutorizacaoEnvelope(
+  nfeXmlAssinado: string,
+  ambiente: string,
+  uf: string,
+  idLote: string,
+  indSinc: 0 | 1 = 1
+): string {
+  const tpAmb = ambiente === 'PRODUCAO' ? '1' : '2'
+  const cufCode = getUfCode(uf)
+  // Remove a declaração XML — o enviNFe embute apenas o elemento raiz <NFe>
+  const nfeLimpo = nfeXmlAssinado.replace(/^<\?xml[^>]*>\s*/, '')
+  const loteSeguro = escapeXml(idLote.replace(/\D/g, '').padStart(15, '0').slice(-15))
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <soap12:Header>
+    <nfeCabecMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4">
+      <cUF>${cufCode}</cUF>
+      <versaoDados>4.00</versaoDados>
+    </nfeCabecMsg>
+  </soap12:Header>
+  <soap12:Body>
+    <nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4">
+      <enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+        <idLote>${loteSeguro}</idLote>
+        <indSinc>${indSinc}</indSinc>
+        ${nfeLimpo}
+      </enviNFe>
+    </nfeDadosMsg>
+  </soap12:Body>
+</soap12:Envelope>`
+}
+
+/**
  * Retorna o código numérico da UF
  * SECURITY FIX: Throws error for invalid UF instead of silently defaulting to BA (29)
  */

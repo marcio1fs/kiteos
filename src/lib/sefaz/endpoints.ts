@@ -333,6 +333,30 @@ export function getSefazEndpoint(uf: string, ambiente: Ambiente): SefazEndpoint 
 /**
  * Lista todas as UFs suportadas
  */
+/**
+ * URL do webservice de Autorização de NF-e (NFeAutorizacao4) para a UF/ambiente.
+ *
+ * Derivada da URL de consulta já mapeada: os serviços SEFAZ seguem o mesmo
+ * padrão de caminho (ex.: .../NFeConsultaProtocolo4 -> .../NFeAutorizacao4;
+ * no padrão RS .../NfeConsulta/NfeConsulta4.asmx -> .../NfeAutorizacao/NfeAutorizacao4.asmx).
+ * Em caso de divergência pontual por UF, ajustar aqui.
+ */
+export function getAutorizacaoUrl(uf: string, ambiente: Ambiente): string {
+  const endpoint = getSefazEndpoint(uf, ambiente)
+  const url = endpoint.consulta
+  if (/ConsultaProtocolo4/i.test(url)) {
+    // Troca TODAS as ocorrências (há UFs com o serviço duplicado no caminho + .asmx)
+    return url.replace(/(NFe|Nfe)?ConsultaProtocolo4/gi, (_m, prefixo) => `${prefixo || 'NFe'}Autorizacao4`)
+  }
+  if (/Consulta4\.asmx/i.test(url)) {
+    return url.replace(/Consulta/g, 'Autorizacao')
+  }
+  if (/ConsultaProtocolo/i.test(url)) {
+    return url.replace(/ConsultaProtocolo/i, 'Autorizacao')
+  }
+  return url.replace(/Consulta/i, 'Autorizacao')
+}
+
 export function getSupportedUfs(): string[] {
   return Object.keys(HOMOLOGACAO_ENDPOINTS).sort()
 }
