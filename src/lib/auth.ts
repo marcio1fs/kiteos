@@ -196,6 +196,46 @@ export async function requireAuth(
   return { payload };
 }
 
+// ============================================================================
+// PLATFORM OWNER — dono do sistema (acesso às configurações da plataforma,
+// ex.: credenciais do Mercado Pago das assinaturas).
+// Identificado pela variável de ambiente PLATFORM_OWNER_EMAIL: apenas o
+// usuário ativo (OWNER/ADMIN) cujo e-mail cadastrado coincide com ela.
+// Sem a variável configurada, ninguém é dono da plataforma (fail-closed).
+// ============================================================================
+export function isPlatformOwnerEmail(email: string, role: string): boolean {
+  const ownerEmail = process.env.PLATFORM_OWNER_EMAIL?.trim().toLowerCase();
+  if (!ownerEmail) return false;
+  if (role !== 'OWNER' && role !== 'ADMIN') return false;
+  return email.toLowerCase() === ownerEmail;
+}
+
+export async function isPlatformOwner(payload: TokenPayload): Promise<boolean> {
+  if (payload.role !== 'OWNER' && payload.role !== 'ADMIN') return false;
+  const user = await db.user.findUnique({
+    where: { id: payload.userId },
+    select: { email: true, role: true, active: true, deleted: true },
+  });
+  if (!user || user.deleted || !user.active) return false;
+  return isPlatformOwnerEmail(user.email, user.role);
+}
+
+export async function requirePlatformOwner(
+  request: Request
+): Promise<Awaited<ReturnType<typeof requireAuth>>> {
+  const auth = await requireAuth(request);
+  if (!auth.payload) return auth;
+
+  if (!(await isPlatformOwner(auth.payload))) {
+    return {
+      payload: null,
+      error: { status: 403, message: 'Apenas o dono do sistema tem acesso a esta configuração' },
+    };
+  }
+
+  return auth;
+}
+
 /**
  * Password strength validation
  */

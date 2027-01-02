@@ -79,8 +79,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: 'No payment ID' }, { status: 400 });
       }
 
-      // Determine which access token to use
-      const mpAccessToken = process.env.MP_PLATFORM_ACCESS_TOKEN;
+      // Determine which access token to use (banco — Admin do Sistema — ou env)
+      const platformMp = await getPlatformMpConfig();
+      const mpAccessToken = platformMp.enabled ? platformMp.accessToken : null;
 
       // Try platform token first, then fall back to office tokens
       let paymentDetails: Record<string, unknown> | null = null;

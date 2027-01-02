@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logger } from '@/lib/logger';
-import { signToken, verifyPassword, hashPassword, needsHashMigration, auditLog, generateRefreshToken } from '@/lib/auth';
+import { signToken, verifyPassword, hashPassword, needsHashMigration, auditLog, generateRefreshToken, isPlatformOwnerEmail } from '@/lib/auth';
 import {
   checkRateLimit,
   checkAccountLockout,

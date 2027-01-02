@@ -203,6 +203,7 @@ export async function POST(request: NextRequest) {
           name: result.user.name,
           email: result.user.email,
           role: result.user.role,
+          isPlatformOwner: isPlatformOwnerEmail(result.user.email, result.user.role),
           officeId: result.user.officeId,
         },
         office: {

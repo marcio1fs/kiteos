@@ -81,21 +81,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Get MP platform access token
-    const mpAccessToken = process.env.MP_PLATFORM_ACCESS_TOKEN;
-    if (!mpAccessToken || mpAccessToken.includes('xxxxxxxx')) {
+    // Get MP platform access token (banco — Admin do Sistema — ou env de fallback)
+    const platformMp = await getPlatformMpConfig();
+    const mpAccessToken = platformMp.enabled ? platformMp.accessToken : null;
+    if (!mpAccessToken) {
       // If no platform token configured, try using the office's own MP token
       if (!office.mpAccessToken || !office.mpEnabled) {
         return NextResponse.json(
-          { success: false, error: 'Mercado Pago não configurado. Configure o Access Token nas configurações da oficina para assinar planos pagos.', requiresConfig: true },
+          { success: false, error: 'Mercado Pago da plataforma não configurado. O dono do sistema deve cadastrar as credenciais em Admin do Sistema.', requiresConfig: true },
           { status: 400 }
         );
       }
     }
 
-    const accessToken = (mpAccessToken && !mpAccessToken.includes('xxxxxxxx'))
-      ? mpAccessToken
-      : office.mpAccessToken!;
+    const officeToken = decryptToken(office.mpAccessToken);
+    const accessToken = mpAccessToken || officeToken || '';
 
     // Generate a unique reference for this subscription payment
     const paymentRef = `KITEOS-SUB-${officeId.slice(-8)}-${plan}-${Date.now()}`;

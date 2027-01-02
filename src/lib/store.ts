@@ -204,6 +204,7 @@ export type NavPage =
   | 'mechanics'
   | 'employees'
   | 'office-profile'
+  | 'platform-settings'
 
 interface NavState {
   currentPage: NavPage

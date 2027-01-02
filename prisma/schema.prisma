@@ -116,6 +116,26 @@ model User {
 }
 
 // =============================================
+// PLATFORM SETTINGS — credenciais do Mercado Pago da PLATAFORMA
+// (cobrança das assinaturas KiteOS). Singleton id=1.
+// Editável apenas pelo dono do sistema (Admin do Sistema).
+// Tokens criptografados em repouso no app level.
+// =============================================
+
+model PlatformSetting {
+  id              Int      @id @default(1)
+  mpEnabled       Boolean  @default(false)
+  mpSandbox       Boolean  @default(true)
+  mpAccessToken   String?  // ⚠ Sensitive — store encrypted at app level
+  mpPublicKey     String?
+  mpWebhookSecret String?  // ⚠ Sensitive — store encrypted at app level
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("platform_settings")
+}
+
+// =============================================
 // SEQUENCER — thread-safe counter per office per entity
 // =============================================
 

@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
             select: { mpAccessToken: true, mpEnabled: true },
           });
           if (office?.mpEnabled && office.mpAccessToken) {
-            accessToken = office.mpAccessToken;
+            accessToken = decryptToken(office.mpAccessToken) || office.mpAccessToken;
           }
         }
 
