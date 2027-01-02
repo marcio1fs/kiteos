@@ -62,6 +62,8 @@ interface Part {
   validity?: string | null
   cst?: string | null
   csosn?: string | null
+  cstIbsCbs?: string | null
+  cClassTrib?: string | null
   supplierId?: string | null
   supplier?: Supplier | null
   createdAt: string
@@ -160,6 +162,8 @@ function emptyPartForm(): PartForm {
     validity: '',
     cst: '',
     csosn: '',
+    cstIbsCbs: '',
+    cClassTrib: '',
     supplierId: '',
   }
 }
@@ -179,6 +183,8 @@ interface PartForm {
   validity: string
   cst: string
   csosn: string
+  cstIbsCbs: string
+  cClassTrib: string
   supplierId: string
 }
 
@@ -324,6 +330,8 @@ export default function InventoryModule() {
       validity: part.validity ? new Date(part.validity).toISOString().split('T')[0] : '',
       cst: part.cst || '',
       csosn: part.csosn || '',
+      cstIbsCbs: part.cstIbsCbs || '',
+      cClassTrib: part.cClassTrib || '',
       supplierId: part.supplierId || '',
     })
     setShowPartDialog(true)
@@ -362,6 +370,8 @@ export default function InventoryModule() {
             validity: partForm.validity || null,
             cst: partForm.cst || null,
             csosn: partForm.csosn || null,
+            cstIbsCbs: partForm.cstIbsCbs || null,
+            cClassTrib: partForm.cClassTrib || null,
             supplierId: partForm.supplierId || null,
           }),
         })
@@ -392,6 +402,8 @@ export default function InventoryModule() {
             validity: partForm.validity || null,
             cst: partForm.cst || null,
             csosn: partForm.csosn || null,
+            cstIbsCbs: partForm.cstIbsCbs || null,
+            cClassTrib: partForm.cClassTrib || null,
             supplierId: partForm.supplierId || null,
           }),
         })
@@ -912,6 +924,26 @@ export default function InventoryModule() {
                   onChange={(e) => setPartForm({ ...partForm, csosn: e.target.value })}
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="cstIbsCbs">CST IBS/CBS</Label>
+                <Input
+                  id="cstIbsCbs"
+                  placeholder="000 (NT 2025.002-RTC)"
+                  maxLength={3}
+                  value={partForm.cstIbsCbs}
+                  onChange={(e) => setPartForm({ ...partForm, cstIbsCbs: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="cClassTrib">cClassTrib</Label>
+                <Input
+                  id="cClassTrib"
+                  placeholder="000001 (6 dígitos)"
+                  maxLength={6}
+                  value={partForm.cClassTrib}
+                  onChange={(e) => setPartForm({ ...partForm, cClassTrib: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                />
+              </div>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setShowPartDialog(false)}>
@@ -1135,6 +1167,8 @@ export default function InventoryModule() {
               <InfoItem label="Validade" value={formatDate(selectedPart.validity)} />
               <InfoItem label="CST" value={selectedPart.cst} />
               <InfoItem label="CSOSN" value={selectedPart.csosn} />
+              <InfoItem label="CST IBS/CBS" value={selectedPart.cstIbsCbs} />
+              <InfoItem label="cClassTrib" value={selectedPart.cClassTrib} />
               <InfoItem
                 label="Fornecedor"
                 value={selectedPart.supplier?.nomeFantasia || selectedPart.supplier?.razaoSocial}
@@ -1400,6 +1434,14 @@ export default function InventoryModule() {
               <div className="space-y-2">
                 <Label>CSOSN</Label>
                 <Input value={partForm.csosn} onChange={(e) => setPartForm({ ...partForm, csosn: e.target.value })} />
+              </div>
+              <div className="space-y-2">
+                <Label>CST IBS/CBS</Label>
+                <Input placeholder="000" maxLength={3} value={partForm.cstIbsCbs} onChange={(e) => setPartForm({ ...partForm, cstIbsCbs: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+              </div>
+              <div className="space-y-2">
+                <Label>cClassTrib</Label>
+                <Input placeholder="000001" maxLength={6} value={partForm.cClassTrib} onChange={(e) => setPartForm({ ...partForm, cClassTrib: e.target.value.replace(/\D/g, '').slice(0, 6) })} />
               </div>
             </div>
             <DialogFooter>

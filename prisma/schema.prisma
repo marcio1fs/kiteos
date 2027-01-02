@@ -52,6 +52,10 @@ model Office {
   waPhone         String?
   waWebhookSecret String?   // ⚠ Sensitive — store encrypted at app level
 
+  // Regime Tributário (Reforma Tributária do Consumo — EC 132/2023 / LC 214/2025)
+  regimeTributario String  @default("SIMPLES_NACIONAL") // SIMPLES_NACIONAL (CRT 1), SIMPLES_EXCESSO_SUBLIMITE (CRT 2), REGIME_NORMAL (CRT 3)
+  ibsCbsForaDoDas  Boolean @default(false) // Simples: recolher IBS/CBS pelo regime regular (fora do DAS), opção semestral
+
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   version         Int       @default(0) // optimistic lock
@@ -322,6 +326,8 @@ model Part {
   validity        DateTime?
   cst             String?
   csosn           String?
+  cstIbsCbs       String? // CST IBS/CBS (NT 2025.002-RTC) — 3 dígitos
+  cClassTrib      String? // Classificação tributária IBS/CBS — 6 dígitos (começa com o CST)
   deleted         Boolean  @default(false)
   officeId        String
   office          Office   @relation(fields: [officeId], references: [id], onDelete: Restrict)
@@ -426,6 +432,14 @@ model Invoice {
   valorIpi        Decimal  @default(0)
   valorPis        Decimal  @default(0)
   valorCofins     Decimal  @default(0)
+  // Reforma Tributária — totais do grupo IBSCBSTot / vNFTot (NT 2025.002-RTC)
+  baseIbsCbs      Decimal  @default(0) // vBCIBSCBS
+  valorIbsUf      Decimal  @default(0)
+  valorIbsMun     Decimal  @default(0)
+  valorIbs        Decimal  @default(0)
+  valorCbs        Decimal  @default(0)
+  valorIs         Decimal  @default(0)
+  vNFTot          Decimal  @default(0) // total do documento com IBS/CBS/IS
   totalNf         Decimal  @default(0)
   xmlContent      String?
   status          String   @default("IMPORTADA")
@@ -499,6 +513,24 @@ model InvoiceItem {
   cstPis          String?   // FIX: CST PIS
   valorCofins     Decimal  @default(0)
   cstCofins       String?   // FIX: CST COFINS
+  // Reforma Tributária — grupo IBSCBS/IS por item (NT 2025.002-RTC)
+  cstIbsCbs       String?
+  cClassTrib      String?
+  baseIbsCbs      Decimal  @default(0) // vBC
+  aliqIbsUf       Decimal  @default(0) // pIBSUF
+  valorIbsUf      Decimal  @default(0)
+  aliqIbsMun      Decimal  @default(0) // pIBSMun
+  valorIbsMun     Decimal  @default(0)
+  valorIbs        Decimal  @default(0) // vIBSUF + vIBSMun
+  aliqCbs         Decimal  @default(0) // pCBS
+  valorCbs        Decimal  @default(0)
+  cstIs           String?   // CST Imposto Seletivo
+  aliqIs          Decimal  @default(0) // pIS
+  valorIs         Decimal  @default(0)
+  cCredPresCbs    String?   // cCredPres (gCBSCredPres)
+  valorCredPresCbs Decimal @default(0) // vCredPres CBS
+  cCredPresIbs    String?   // cCredPres (gIBSCredPres)
+  valorCredPresIbs Decimal @default(0) // vCredPres IBS
   fci             String?   // FIX: nFCI
   lote            String?
   validade        DateTime?
@@ -689,6 +721,16 @@ model TaxRule {
   aliqIpi         Decimal  @default(0)
   aliqPis         Decimal  @default(0)
   aliqCofins      Decimal  @default(0)
+  // Reforma Tributária (IBS/CBS/IS) — NT 2025.002-RTC
+  cstIbsCbs       String?
+  cClassTrib      String?
+  aliqIbsUf       Decimal  @default(0)
+  aliqIbsMun      Decimal  @default(0)
+  aliqCbs         Decimal  @default(0)
+  aliqIs          Decimal  @default(0)
+  nbs             String?   // NBS — regra de serviço (Fase 2: NFS-e padrão nacional)
+  vigenciaDe      DateTime? // competência inicial da regra (opcional)
+  vigenciaAte     DateTime? // competência final da regra (opcional)
   state           String   @default("BA")
   active          Boolean  @default(true)
   officeId        String   // FIX: was missing — CRITICAL multi-tenancy breach
@@ -775,6 +817,13 @@ model ClientInvoice {
   valorIpi        Decimal  @default(0)
   valorPis        Decimal  @default(0)
   valorCofins     Decimal  @default(0)
+  // Reforma Tributária (IBS/CBS/IS) — preenchidos na emissão de NF-e/NFS-e (Fase 2)
+  baseIbsCbs      Decimal  @default(0)
+  valorIbsUf      Decimal  @default(0)
+  valorIbsMun     Decimal  @default(0)
+  valorIbs        Decimal  @default(0)
+  valorCbs        Decimal  @default(0)
+  valorIs         Decimal  @default(0)
 
   // Transporte
   modFrete        String?   @default("9") // FIX
@@ -837,6 +886,19 @@ model ClientInvoiceItem {
   cstIpi          String?   // FIX
   cstPis          String?   // FIX
   cstCofins       String?   // FIX
+  // Reforma Tributária — grupo IBSCBS por item (NT 2025.002-RTC)
+  cstIbsCbs       String?
+  cClassTrib      String?
+  nbs             String?   // NBS (serviços) — NFS-e padrão nacional
+  baseIbsCbs      Decimal  @default(0)
+  aliqIbsUf       Decimal  @default(0)
+  valorIbsUf      Decimal  @default(0)
+  aliqIbsMun      Decimal  @default(0)
+  valorIbsMun     Decimal  @default(0)
+  valorIbs        Decimal  @default(0)
+  aliqCbs         Decimal  @default(0)
+  valorCbs        Decimal  @default(0)
+  valorIs         Decimal  @default(0)
   fci             String?   // FIX
   partId          String?
 
@@ -1074,6 +1136,18 @@ model NfseServico {
   valorTotal      Decimal  @default(0)
   baseCalculo     Decimal  @default(0)
   aliqIssqn       Decimal  @default(0)
+  // Reforma Tributária — grupo IBS/CBS da NFS-e (NBS + CST + cClassTrib)
+  nbs             String?
+  cstIbsCbs       String?
+  cClassTrib      String?
+  baseIbsCbs      Decimal  @default(0)
+  aliqIbsUf       Decimal  @default(0)
+  valorIbsUf      Decimal  @default(0)
+  aliqIbsMun      Decimal  @default(0)
+  valorIbsMun     Decimal  @default(0)
+  valorIbs        Decimal  @default(0)
+  aliqCbs         Decimal  @default(0)
+  valorCbs        Decimal  @default(0)
   clienteCpfCnpj  String?
   clienteNome     String?
   clienteEndereco String?

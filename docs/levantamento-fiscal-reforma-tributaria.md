@@ -228,3 +228,37 @@ sistema passar a autorizar notas.
 - Split payment: saiba quando começa — Administradores: https://www.administradores.com.br/noticias/split-payment-saiba-quando-comeca
 - Leiaute do SPED Fiscal: blocos, registros e versões (020/2026, 021/2027) — NFE.io: https://nfe.io/blog/fiscal/leiaute-do-sped-fiscal-blocos-registros-e-versoes-da-efd-icms-ipi/
 - SPED Fiscal na Reforma Tributária — Thomson Reuters: https://www.thomsonreuters.com.br/pt/reforma-tributaria/sped-fiscal.html
+
+---
+
+## 8. Status de implementação
+
+### Fase 0 — ✅ Implementada (02/01/2027, branch `arena/90e142d9-kiteos`)
+
+- **Schema** (`prisma/schema.prisma`): campos IBS/CBS/IS em `Invoice`, `InvoiceItem`,
+  `ClientInvoice`, `ClientInvoiceItem` e `NfseServico` (CST, `cClassTrib`, bases,
+  alíquotas e valores IBS-UF/Mun, CBS, IS, crédito presumido, `vNFTot`);
+  `Part` com CST IBS/CBS + `cClassTrib`; `TaxRule` estendida (CST/`cClassTrib`,
+  alíquotas IBS-UF/Mun/CBS/IS, NBS e vigência por competência).
+- **Regime tributário da oficina**: campo `regimeTributario` (CRT 1/2/3) e flag
+  `ibsCbsForaDoDas` (Simples optante pelo regime regular) em `Office`, com edição
+  no Perfil da Oficina.
+- **Importação de XML** (`src/lib/nfe/xml-parser.ts` + rotas `nfe/import` e
+  `sefaz/importar`): leitura do grupo IBSCBS por item, do grupo IS e dos totais
+  `IBSCBSTot`/`vNFTot`; valores persistidos e exibidos no detalhe financeiro da NF-e.
+- **Cadastro**: campos CST IBS/CBS + `cClassTrib` no formulário de peças (com cópia
+  automática na criação de peça pela conferência de recebimento) e na tela de
+  Regras Fiscais (com colunas IBS/CBS na listagem).
+- **Biblioteca** `src/lib/fiscal/reforma-tributaria.ts`: tabela de CSTs da NT
+  2025.002, validadores de CST/`cClassTrib`, alíquotas de referência por
+  competência (2026 teste → mar/2027 cobrança) e cálculo "por fora" por item
+  (normal × Simples dentro/fora do DAS). Testes em
+  `src/__tests__/fiscal/reforma-tributaria.test.ts` (19 casos).
+
+### Próximas fases (pendentes)
+
+- **Fase 1:** motor de cálculo por competência na emissão/simulador e SPED
+  leiautes 020 (2026) / 021 (2027).
+- **Fase 2:** autorização de NF-e à SEFAZ com grupo IBSCBS (hoje a emissão é
+  registro local), DANFE novo leiaute, NFS-e padrão nacional e split payment.
+- **Fase 3 (2029–2033):** percentuais anuais IBS × ICMS/ISS parametrizados.

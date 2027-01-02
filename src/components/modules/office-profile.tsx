@@ -47,6 +47,9 @@ export function OfficeProfileModule() {
     city: office?.city || '',
     state: office?.state || '',
     zipCode: office?.zipCode || '',
+    // Reforma Tributária (EC 132/2023 / LC 214/2025)
+    regimeTributario: office?.regimeTributario || 'SIMPLES_NACIONAL',
+    ibsCbsForaDoDas: office?.ibsCbsForaDoDas || false,
   })
 
   // WhatsApp config state
@@ -88,6 +91,23 @@ export function OfficeProfileModule() {
   useEffect(() => {
     fetchWaConfig()
   }, [fetchWaConfig])
+
+  // Atualiza os campos fiscais (regime tributário) a partir da API —
+  // a cópia da oficina no store pode ser de um login anterior à Reforma.
+  useEffect(() => {
+    if (!office?.id) return
+    apiFetch(`/api/offices/${office.id}`)
+      .then((res) => {
+        if (res.success && res.data) {
+          setForm((prev) => ({
+            ...prev,
+            regimeTributario: res.data.regimeTributario || prev.regimeTributario,
+            ibsCbsForaDoDas: res.data.ibsCbsForaDoDas ?? prev.ibsCbsForaDoDas,
+          }))
+        }
+      })
+      .catch(() => {})
+  }, [office?.id])
 
   const handleSave = async () => {
     if (!office) return
@@ -496,6 +516,39 @@ export function OfficeProfileModule() {
                 className="border-zinc-200"
               />
             </div>
+          </div>
+
+          <Separator />
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <Label>Regime Tributário (Reforma Tributária)</Label>
+              <select
+                value={form.regimeTributario}
+                onChange={(e) => setForm({ ...form, regimeTributario: e.target.value })}
+                className="flex h-10 w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="SIMPLES_NACIONAL">Simples Nacional</option>
+                <option value="SIMPLES_EXCESSO_SUBLIMITE">Simples Nacional — excesso de sublimite</option>
+                <option value="REGIME_NORMAL">Regime Normal (Lucro Presumido/Real)</option>
+              </select>
+              <p className="text-xs text-zinc-500">
+                Define como IBS e CBS serão destacados nas notas fiscais (EC 132/2023 e LC 214/2025).
+              </p>
+            </div>
+            {(form.regimeTributario === 'SIMPLES_NACIONAL' || form.regimeTributario === 'SIMPLES_EXCESSO_SUBLIMITE') && (
+              <div className="flex items-center justify-between rounded-lg border border-zinc-200 p-3">
+                <div className="space-y-1 pr-4">
+                  <p className="text-sm font-medium">Recolher IBS/CBS fora do DAS</p>
+                  <p className="text-xs text-zinc-500">
+                    Opção semestral do Simples pelo regime regular: IBS/CBS destacados na nota e recolhidos fora do DAS, com crédito integral ao cliente. Sem a opção, IBS/CBS vão dentro do DAS.
+                  </p>
+                </div>
+                <Switch
+                  checked={form.ibsCbsForaDoDas}
+                  onCheckedChange={(checked) => setForm({ ...form, ibsCbsForaDoDas: checked })}
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end pt-2">

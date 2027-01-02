@@ -132,6 +132,8 @@ export async function POST(request: NextRequest) {
               salePrice: Math.round(Number(item.valorUnitario) * 1.4 * 100) / 100, // Default 40% markup — AUD-06: should be configurable per office
               cst: item.cst,
               csosn: item.csosn,
+              cstIbsCbs: item.cstIbsCbs,
+              cClassTrib: item.cClassTrib,
               supplierId: invoice.supplierId,
               officeId,
             },

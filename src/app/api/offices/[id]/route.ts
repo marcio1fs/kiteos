@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
+import { isRegimeTributario } from '@/lib/fiscal/reforma-tributaria'
 
 export async function GET(
   request: NextRequest,
@@ -42,6 +43,8 @@ export async function GET(
         zipCode: office.zipCode,
         logo: office.logo,
         active: office.active,
+        regimeTributario: office.regimeTributario,
+        ibsCbsForaDoDas: office.ibsCbsForaDoDas,
       },
     })
   } catch (error) {
@@ -75,7 +78,7 @@ export async function PUT(
     }
 
     const body = await request.json()
-    const { name, email, phone, address, city, state, zipCode } = body
+    const { name, email, phone, address, city, state, zipCode, regimeTributario, ibsCbsForaDoDas } = body
 
     // ============================================================================
     // SECURITY FIX: Validate input lengths to prevent excessive data
@@ -91,6 +94,14 @@ export async function PUT(
       }
     }
 
+    // Reforma Tributária: regime tributário (CRT) da oficina
+    if (regimeTributario !== undefined && !isRegimeTributario(regimeTributario)) {
+      return NextResponse.json({ success: false, error: 'regimeTributario inválido' }, { status: 400 })
+    }
+    if (ibsCbsForaDoDas !== undefined && typeof ibsCbsForaDoDas !== 'boolean') {
+      return NextResponse.json({ success: false, error: 'ibsCbsForaDoDas deve ser verdadeiro ou falso' }, { status: 400 })
+    }
+
     const office = await db.office.update({
       where: { id },
       data: {
@@ -101,6 +112,8 @@ export async function PUT(
         ...(city !== undefined && { city }),
         ...(state !== undefined && { state }),
         ...(zipCode !== undefined && { zipCode }),
+        ...(regimeTributario !== undefined && { regimeTributario }),
+        ...(ibsCbsForaDoDas !== undefined && { ibsCbsForaDoDas }),
       },
     })
 
@@ -118,6 +131,8 @@ export async function PUT(
         zipCode: office.zipCode,
         logo: office.logo,
         active: office.active,
+        regimeTributario: office.regimeTributario,
+        ibsCbsForaDoDas: office.ibsCbsForaDoDas,
       },
     })
   } catch (error) {

@@ -20,6 +20,24 @@ export interface NFeItem {
   vCOFINS: number;
   cst?: string;
   csosn?: string;
+  // Reforma Tributária — grupo IBSCBS e IS por item (NT 2025.002-RTC)
+  cstIbsCbs?: string;
+  cClassTrib?: string;
+  vBcIbsCbs: number;
+  pIbsUf: number;
+  vIbsUf: number;
+  pIbsMun: number;
+  vIbsMun: number;
+  vIbs: number;
+  pCbs: number;
+  vCbs: number;
+  cCredPresCbs?: string;
+  vCredPresCbs: number;
+  cCredPresIbs?: string;
+  vCredPresIbs: number;
+  cstIs?: string;
+  pIs: number;
+  vIs: number;
 }
 
 export interface NFeTotals {
@@ -35,6 +53,14 @@ export interface NFeTotals {
   vSeg: number;
   vDesc: number;
   vOutro: number;
+  // Reforma Tributária — grupo IBSCBSTot e vNFTot (NT 2025.002-RTC)
+  vBCIBSCBS: number;
+  vIBSUF: number;
+  vIBSMun: number;
+  vIBS: number;
+  vCBS: number;
+  vIS: number;
+  vNFTot: number;
 }
 
 export interface NFeDuplicata {
@@ -313,6 +339,92 @@ function extractCofinsFromItem(itemBlock: string): number {
     return parseNumber(extractValue(cofinsQtdeBlock, ['vCOFINS']));
   }
   return 0;
+}
+
+/**
+ * Extrai o grupo IBSCBS do item (Reforma Tributária — NT 2025.002-RTC).
+ * Estrutura: IBSCBS > CST, cClassTrib, gIBSCBSBase (vBC, gCBSCredPres,
+ * gIBSCredPres), gIBSUF (pIBSUF/vIBSUF), gIBSMun (pIBSMun/vIBSMun),
+ * gCBS (pCBS/vCBS).
+ */
+function extractIbsCbsFromItem(itemBlock: string): {
+  cstIbsCbs?: string;
+  cClassTrib?: string;
+  vBcIbsCbs: number;
+  pIbsUf: number;
+  vIbsUf: number;
+  pIbsMun: number;
+  vIbsMun: number;
+  vIbs: number;
+  pCbs: number;
+  vCbs: number;
+  cCredPresCbs?: string;
+  vCredPresCbs: number;
+  cCredPresIbs?: string;
+  vCredPresIbs: number;
+} {
+  const zeros = {
+    vBcIbsCbs: 0, pIbsUf: 0, vIbsUf: 0, pIbsMun: 0, vIbsMun: 0, vIbs: 0,
+    pCbs: 0, vCbs: 0, vCredPresCbs: 0, vCredPresIbs: 0,
+  };
+  const block = extractBlock(itemBlock, 'IBSCBS');
+  if (!block) return zeros;
+
+  const cstIbsCbs = extractValue(block, ['CST']) || undefined;
+  const cClassTrib = extractValue(block, ['cClassTrib']) || undefined;
+
+  const baseBlock = extractBlock(block, 'gIBSCBSBase');
+  const vBcIbsCbs = baseBlock ? parseNumber(extractValue(baseBlock, ['vBC'])) : 0;
+
+  const credCbsBlock = baseBlock ? extractBlock(baseBlock, 'gCBSCredPres') : null;
+  const cCredPresCbs = credCbsBlock ? extractValue(credCbsBlock, ['cCredPres']) || undefined : undefined;
+  const vCredPresCbs = credCbsBlock ? parseNumber(extractValue(credCbsBlock, ['vCredPres'])) : 0;
+
+  const credIbsBlock = baseBlock ? extractBlock(baseBlock, 'gIBSCredPres') : null;
+  const cCredPresIbs = credIbsBlock ? extractValue(credIbsBlock, ['cCredPres']) || undefined : undefined;
+  const vCredPresIbs = credIbsBlock ? parseNumber(extractValue(credIbsBlock, ['vCredPres'])) : 0;
+
+  const ibsUfBlock = extractBlock(block, 'gIBSUF');
+  const pIbsUf = ibsUfBlock ? parseNumber(extractValue(ibsUfBlock, ['pIBSUF'])) : 0;
+  const vIbsUf = ibsUfBlock ? parseNumber(extractValue(ibsUfBlock, ['vIBSUF'])) : 0;
+
+  const ibsMunBlock = extractBlock(block, 'gIBSMun');
+  const pIbsMun = ibsMunBlock ? parseNumber(extractValue(ibsMunBlock, ['pIBSMun'])) : 0;
+  const vIbsMun = ibsMunBlock ? parseNumber(extractValue(ibsMunBlock, ['vIBSMun'])) : 0;
+
+  const cbsBlock = extractBlock(block, 'gCBS');
+  const pCbs = cbsBlock ? parseNumber(extractValue(cbsBlock, ['pCBS'])) : 0;
+  const vCbs = cbsBlock ? parseNumber(extractValue(cbsBlock, ['vCBS'])) : 0;
+
+  return {
+    cstIbsCbs,
+    cClassTrib,
+    vBcIbsCbs,
+    pIbsUf,
+    vIbsUf,
+    pIbsMun,
+    vIbsMun,
+    vIbs: vIbsUf + vIbsMun,
+    pCbs,
+    vCbs,
+    cCredPresCbs,
+    vCredPresCbs,
+    cCredPresIbs,
+    vCredPresIbs,
+  };
+}
+
+/**
+ * Extrai o grupo IS (Imposto Seletivo) do item, quando presente.
+ */
+function extractIsFromItem(itemBlock: string): { cstIs?: string; pIs: number; vIs: number } {
+  const block = extractBlock(itemBlock, 'IS');
+  if (!block) return { pIs: 0, vIs: 0 };
+  return {
+    cstIs: extractValue(block, ['CSTIS']) || undefined,
+    pIs: parseNumber(extractValue(block, ['pIS'])),
+    vIs: parseNumber(extractValue(block, ['vIS'])),
+  };
 }
 
 /**
@@ -636,10 +748,14 @@ export function parseNFeXml(xmlContent: string): ParsedNFe {
         cProd: '', xProd: '', ncm: '', cfop: '',
         qCom: 0, uCom: 'UN', vUnCom: 0, vProd: 0,
         vBC_Icms: 0, vICMS: 0, vIPI: 0, vPIS: 0, vCOFINS: 0,
+        vBcIbsCbs: 0, pIbsUf: 0, vIbsUf: 0, pIbsMun: 0, vIbsMun: 0, vIbs: 0,
+        pCbs: 0, vCbs: 0, vCredPresCbs: 0, vCredPresIbs: 0, pIs: 0, vIs: 0,
       };
     }
 
     const icmsData = extractIcmsFromItem(detBlock);
+    const ibsCbsData = extractIbsCbsFromItem(detBlock);
+    const isData = extractIsFromItem(detBlock);
 
     return {
       cProd: extractValue(prodBlock, ['cProd']) || '',
@@ -657,6 +773,23 @@ export function parseNFeXml(xmlContent: string): ParsedNFe {
       vCOFINS: extractCofinsFromItem(detBlock),
       cst: icmsData.cst,
       csosn: icmsData.csosn,
+      cstIbsCbs: ibsCbsData.cstIbsCbs,
+      cClassTrib: ibsCbsData.cClassTrib,
+      vBcIbsCbs: ibsCbsData.vBcIbsCbs,
+      pIbsUf: ibsCbsData.pIbsUf,
+      vIbsUf: ibsCbsData.vIbsUf,
+      pIbsMun: ibsCbsData.pIbsMun,
+      vIbsMun: ibsCbsData.vIbsMun,
+      vIbs: ibsCbsData.vIbs,
+      pCbs: ibsCbsData.pCbs,
+      vCbs: ibsCbsData.vCbs,
+      cCredPresCbs: ibsCbsData.cCredPresCbs,
+      vCredPresCbs: ibsCbsData.vCredPresCbs,
+      cCredPresIbs: ibsCbsData.cCredPresIbs,
+      vCredPresIbs: ibsCbsData.vCredPresIbs,
+      cstIs: isData.cstIs,
+      pIs: isData.pIs,
+      vIs: isData.vIs,
     };
   });
 
@@ -675,7 +808,24 @@ export function parseNFeXml(xmlContent: string): ParsedNFe {
     vSeg: parseNumber(extractValue(totalBlock || '', ['vSeg'])),
     vDesc: parseNumber(extractValue(totalBlock || '', ['vDesc'])),
     vOutro: parseNumber(extractValue(totalBlock || '', ['vOutro'])),
+    vNFTot: parseNumber(extractValue(totalBlock || '', ['vNFTot'])),
+    // Preenchidos logo abaixo a partir do grupo IBSCBSTot
+    vBCIBSCBS: 0,
+    vIBSUF: 0,
+    vIBSMun: 0,
+    vIBS: 0,
+    vCBS: 0,
+    vIS: 0,
   };
+
+  // Totais da Reforma Tributária (grupo IBSCBSTot, NT 2025.002-RTC)
+  const ibsCbsTotBlock = extractBlock(infNFeBlock, 'total/IBSCBSTot');
+  totals.vBCIBSCBS = parseNumber(extractValue(ibsCbsTotBlock || '', ['vBCIBSCBS']));
+  totals.vIBSUF = parseNumber(extractValue(ibsCbsTotBlock || '', ['vIBSUF']));
+  totals.vIBSMun = parseNumber(extractValue(ibsCbsTotBlock || '', ['vIBSMun']));
+  totals.vIBS = parseNumber(extractValue(ibsCbsTotBlock || '', ['vIBS']));
+  totals.vCBS = parseNumber(extractValue(ibsCbsTotBlock || '', ['vCBS']));
+  totals.vIS = parseNumber(extractValue(ibsCbsTotBlock || '', ['vIS']));
 
   // Extract frete (legacy compatibility)
   const vFrete = totals.vFrete;

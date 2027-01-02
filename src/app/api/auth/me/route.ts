@@ -53,6 +53,8 @@ export async function GET(request: NextRequest) {
           zipCode: user.office.zipCode,
           logo: user.office.logo,
           active: user.office.active,
+          regimeTributario: user.office.regimeTributario,
+          ibsCbsForaDoDas: user.office.ibsCbsForaDoDas,
         },
       },
     });

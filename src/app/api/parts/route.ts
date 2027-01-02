@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { Prisma } from '@prisma/client';
 import { isValidNCM, isValidCFOP } from '@/lib/server-validators';
 import { requireAuth } from '@/lib/auth';
+import { isValidCstIbsCbs, validarCClassTrib, normalizarCClassTrib } from '@/lib/fiscal/reforma-tributaria';
 
 // GET /api/parts - List parts
 export async function GET(request: NextRequest) {
@@ -65,6 +66,7 @@ export async function GET(request: NextRequest) {
           id: true, sku: true, description: true, ncm: true, cfop: true,
           unit: true, quantity: true, minQuantity: true, costPrice: true, salePrice: true,
           location: true, batch: true, validity: true, cst: true, csosn: true,
+          cstIbsCbs: true, cClassTrib: true,
           supplierId: true, officeId: true,
           supplier: {
             select: { id: true, razaoSocial: true, nomeFantasia: true },
@@ -154,6 +156,8 @@ export async function POST(request: NextRequest) {
       validity,
       cst,
       csosn,
+      cstIbsCbs,
+      cClassTrib,
       supplierId,
     } = body;
 
@@ -184,6 +188,18 @@ export async function POST(request: NextRequest) {
         { success: false, error: 'CFOP deve ter 4 dígitos e começar com 1 a 7' },
         { status: 400 }
       );
+    }
+
+    // Reforma Tributária: CST IBS/CBS (3 dígitos) e cClassTrib (6 dígitos)
+    if (cstIbsCbs && !isValidCstIbsCbs(String(cstIbsCbs))) {
+      return NextResponse.json(
+        { success: false, error: 'CST IBS/CBS deve ter 3 dígitos numéricos' },
+        { status: 400 }
+      );
+    }
+    const cClassTribError = validarCClassTrib(cClassTrib, cstIbsCbs || null);
+    if (cClassTribError) {
+      return NextResponse.json({ success: false, error: cClassTribError }, { status: 400 });
     }
 
     // Validate SKU uniqueness per office
@@ -231,6 +247,8 @@ export async function POST(request: NextRequest) {
         validity: validity ? new Date(validity) : null,
         cst: cst || null,
         csosn: csosn || null,
+        cstIbsCbs: cstIbsCbs || null,
+        cClassTrib: normalizarCClassTrib(cClassTrib),
         supplierId: supplierId || null,
         officeId,
       },
