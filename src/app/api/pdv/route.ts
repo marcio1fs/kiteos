@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { calcularSplitPagamento } from '@/lib/fiscal/split-payment';
+import { calcularIbsCbsIsItens } from '@/lib/fiscal/venda-fiscal';
+import { round2 } from '@/lib/fiscal/reforma-tributaria';
 
 // GET /api/pdv - List sales (history)
 export async function GET(request: NextRequest) {
@@ -105,6 +108,30 @@ export async function POST(request: NextRequest) {
     const discountValue = Number(discount) || 0;
     const totalAmount = Math.max(0, subtotal - discountValue);
 
+    // Split payment (Fase 2): IBS/CBS/IS da venda e líquido na liquidação
+    // Pix/boleto B2B (facultativo a partir de mar/2027 — registro/simulação).
+    const competenciaVenda = new Date();
+    let valorIbsCbsIsVenda = pendingPayment
+      ? 0
+      : await calcularIbsCbsIsItens(
+          officeId,
+          saleItemsData.map((i) => ({ partId: i.partId, valorTotal: i.totalPrice })),
+          competenciaVenda,
+        );
+    if (subtotal > 0 && totalAmount !== subtotal) {
+      valorIbsCbsIsVenda = round2(valorIbsCbsIsVenda * (totalAmount / subtotal));
+    }
+    const clienteVenda = clientId
+      ? await db.client.findFirst({ where: { id: clientId, officeId }, select: { cpfCnpj: true } })
+      : null;
+    const split = calcularSplitPagamento({
+      valorTotal: totalAmount,
+      valorIbsCbsIs: valorIbsCbsIsVenda,
+      metodoPagamento: paymentMethod || null,
+      documentoCliente: clienteVenda?.cpfCnpj || null,
+      competencia: competenciaVenda,
+    });
+
     // Validate stock for PECA items (pre-check outside transaction for clearer error messages)
     for (const item of saleItemsData) {
       if (item.partId) {
@@ -137,6 +164,8 @@ export async function POST(request: NextRequest) {
           discount: discountValue,
           totalAmount,
           paymentMethod: paymentMethod || null,
+          valorSplit: split.valorSplit,
+          valorLiquido: pendingPayment ? null : split.valorLiquido,
           paidAt: pendingPayment ? null : new Date(),
           clientId: clientId || null,
           officeId,
@@ -195,6 +224,8 @@ export async function POST(request: NextRequest) {
             dueDate: new Date(),
             paymentDate: new Date(),
             paymentMethod: paymentMethod || 'DINHEIRO',
+            valorSplit: split.valorSplit,
+            valorLiquido: split.valorLiquido,
             reference: number,
             officeId,
           },

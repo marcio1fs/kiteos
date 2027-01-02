@@ -589,6 +589,9 @@ model FinancialEntry {
   discount        Decimal  @default(0)
   interest        Decimal  @default(0)
   totalAmount     Decimal 
+  // Split payment (Fase 2 — LC 214/2025 art. 36): tributos separados na liquidação B2B
+  valorSplit      Decimal  @default(0) // IBS+CBS+IS separados (Pix/boleto B2B, facultativo 2027+)
+  valorLiquido    Decimal?  // valor líquido recebido (totalAmount - valorSplit)
   status          String   @default("PENDENTE") // PENDENTE, PAGO, ATRASADO, CANCELADO
   dueDate         DateTime
   paymentDate     DateTime?
@@ -838,6 +841,7 @@ model ClientInvoice {
   observacao      String?
   motivoCancelamento String?
   protocoloAutorizacao String? // FIX: protocolo de autorização SEFAZ
+  xmlAutorizado       String?   // XML autorizado completo (nfeProc) — Fase 2 (autorização SEFAZ)
 
   // Relations to source documents
   saleId          String?
@@ -940,6 +944,9 @@ model Sale {
   discount        Decimal  @default(0) // FIX: Float→Decimal
   totalAmount     Decimal  @default(0)
   paymentMethod   String?
+  // Split payment (Fase 2): IBS/CBS/IS separados na liquidação Pix/boleto B2B
+  valorSplit      Decimal  @default(0)
+  valorLiquido    Decimal?
   paidAt          DateTime?
   obs             String?
   deleted         Boolean  @default(false)
@@ -1134,6 +1141,7 @@ model NfseServico {
   valorCsll       Decimal  @default(0)
   valorInss       Decimal  @default(0)
   valorTotal      Decimal  @default(0)
+  padraoNacional  Boolean  @default(false) // true = DPS padrão nacional (Sefin/AdN); false = ABRASF municipal — Fase 2
   baseCalculo     Decimal  @default(0)
   aliqIssqn       Decimal  @default(0)
   // Reforma Tributária — grupo IBS/CBS da NFS-e (NBS + CST + cClassTrib)

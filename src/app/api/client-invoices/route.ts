@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { generateNextNumber } from '@/lib/numbering';
 import { logger } from '@/lib/logger';
 import { generateChaveAcesso } from '@/lib/nfe/chave-generator';
+import { calcularTributosItem, round2 } from '@/lib/fiscal/reforma-tributaria';
 
 // GET /api/client-invoices - List client invoices
 export async function GET(request: NextRequest) {
@@ -168,6 +169,7 @@ export async function POST(request: NextRequest) {
     // Get office info for tax calculation (state)
     const office = await db.office.findUnique({ where: { id: officeId } });
     const officeState = office?.state || 'BA';
+    const dataEmissao = new Date();
 
     // Generate sequential number — AUD-02 FIX: scoped to this office
     const number = await generateNextNumber('clientInvoice', officeId);
@@ -213,6 +215,18 @@ export async function POST(request: NextRequest) {
         valorIpi: number;
         valorPis: number;
         valorCofins: number;
+        cstIbsCbs: string | null;
+        cClassTrib: string | null;
+        nbs: string | null;
+        baseIbsCbs: number;
+        aliqIbsUf: number;
+        valorIbsUf: number;
+        aliqIbsMun: number;
+        valorIbsMun: number;
+        valorIbs: number;
+        aliqCbs: number;
+        valorCbs: number;
+        valorIs: number;
         partId: string | null;
         officeId: string;
       }> = [];
@@ -221,6 +235,12 @@ export async function POST(request: NextRequest) {
       let totalValorIpi = 0;
       let totalValorPis = 0;
       let totalValorCofins = 0;
+      let totalBaseIbsCbs = 0;
+      let totalValorIbsUf = 0;
+      let totalValorIbsMun = 0;
+      let totalValorIbs = 0;
+      let totalValorCbs = 0;
+      let totalValorIs = 0;
 
       for (const item of sale.items) {
         // Get part info for tax data
@@ -230,6 +250,17 @@ export async function POST(request: NextRequest) {
         const cfop = part?.cfop || null;
         const cst = part?.cst || null;
         const csosn = part?.csosn || null;
+
+        // Reforma Tributária (Fase 2): classificação IBS/CBS — cadastro fiscal
+        // da peça (Part) prevalece; a regra fiscal (TaxRule) complementa
+        // alíquotas/classificação e o NBS de serviços.
+        let cstIbsCbs: string | null = part?.cstIbsCbs || null;
+        let cClassTrib: string | null = part?.cClassTrib || null;
+        let nbsItem: string | null = null;
+        let aliqIbsUf: number | undefined;
+        let aliqIbsMun: number | undefined;
+        let aliqCbs: number | undefined;
+        let aliqIs: number | undefined;
 
         // Look up tax rates
         let aliqIcms = 0;
@@ -247,21 +278,52 @@ export async function POST(request: NextRequest) {
             aliqIpi = Number(taxRule.aliqIpi);
             aliqPis = Number(taxRule.aliqPis);
             aliqCofins = Number(taxRule.aliqCofins);
+            if (taxRule.cstIbsCbs) cstIbsCbs = taxRule.cstIbsCbs;
+            if (taxRule.cClassTrib) cClassTrib = taxRule.cClassTrib;
+            nbsItem = taxRule.nbs || null;
+            aliqIbsUf = Number(taxRule.aliqIbsUf) || undefined;
+            aliqIbsMun = Number(taxRule.aliqIbsMun) || undefined;
+            aliqCbs = Number(taxRule.aliqCbs) || undefined;
+            aliqIs = Number(taxRule.aliqIs) || undefined;
           }
         }
 
         const valorTotal = Number(item.totalPrice);
         const baseIcms = valorTotal;
-        const valorIcms = baseIcms * (aliqIcms / 100);
-        const valorIpi = valorTotal * (aliqIpi / 100);
-        const valorPis = valorTotal * (aliqPis / 100);
-        const valorCofins = valorTotal * (aliqCofins / 100);
+        // Motor por competência (Fases 1/2): PIS/COFINS extintos e IPI zerado
+        // a partir de mar/2027; IBS/CBS/IS "por fora" (Simples dentro do DAS zera).
+        const tributos = calcularTributosItem({
+          tipo: (item as { type?: string }).type === 'SERVICO' ? 'SERVICO' : 'PRODUTO',
+          valor: valorTotal,
+          competencia: dataEmissao,
+          regimeTributario: office?.regimeTributario,
+          ibsCbsForaDoDas: office?.ibsCbsForaDoDas,
+          aliqIcms,
+          aliqIpi,
+          aliqPis,
+          aliqCofins,
+          aliqIbsUf,
+          aliqIbsMun,
+          aliqCbs,
+          aliqIs,
+          cstIbsCbs,
+        });
+        const valorIcms = tributos.icms;
+        const valorIpi = tributos.ipi;
+        const valorPis = tributos.pis;
+        const valorCofins = tributos.cofins;
 
         totalBaseIcms += baseIcms;
         totalValorIcms += valorIcms;
         totalValorIpi += valorIpi;
         totalValorPis += valorPis;
         totalValorCofins += valorCofins;
+        totalBaseIbsCbs += round2(baseIcms);
+        totalValorIbsUf += tributos.ibsUf;
+        totalValorIbsMun += tributos.ibsMun;
+        totalValorIbs += tributos.ibs;
+        totalValorCbs += tributos.cbs;
+        totalValorIs += tributos.is;
 
         invoiceItems.push({
           tipo: 'PRODUTO',
@@ -279,6 +341,18 @@ export async function POST(request: NextRequest) {
           valorIpi,
           valorPis,
           valorCofins,
+          cstIbsCbs,
+          cClassTrib,
+          nbs: nbsItem,
+          baseIbsCbs: round2(valorTotal),
+          aliqIbsUf: tributos.aliquotasAplicadas.ibsUf,
+          valorIbsUf: tributos.ibsUf,
+          aliqIbsMun: tributos.aliquotasAplicadas.ibsMun,
+          valorIbsMun: tributos.ibsMun,
+          valorIbs: tributos.ibs,
+          aliqCbs: tributos.aliquotasAplicadas.cbs,
+          valorCbs: tributos.cbs,
+          valorIs: tributos.is,
           partId: item.partId || null,
           officeId,
         });
@@ -318,6 +392,12 @@ export async function POST(request: NextRequest) {
           valorIpi: totalValorIpi,
           valorPis: totalValorPis,
           valorCofins: totalValorCofins,
+          baseIbsCbs: round2(totalBaseIbsCbs),
+          valorIbsUf: round2(totalValorIbsUf),
+          valorIbsMun: round2(totalValorIbsMun),
+          valorIbs: round2(totalValorIbs),
+          valorCbs: round2(totalValorCbs),
+          valorIs: round2(totalValorIs),
           observacao: sale.obs || null,
           saleId: sale.id,
           officeId,
@@ -377,6 +457,18 @@ export async function POST(request: NextRequest) {
         valorIpi: number;
         valorPis: number;
         valorCofins: number;
+        cstIbsCbs: string | null;
+        cClassTrib: string | null;
+        nbs: string | null;
+        baseIbsCbs: number;
+        aliqIbsUf: number;
+        valorIbsUf: number;
+        aliqIbsMun: number;
+        valorIbsMun: number;
+        valorIbs: number;
+        aliqCbs: number;
+        valorCbs: number;
+        valorIs: number;
         partId: string | null;
         officeId: string;
       }> = [];
@@ -385,6 +477,12 @@ export async function POST(request: NextRequest) {
       let totalValorIpi = 0;
       let totalValorPis = 0;
       let totalValorCofins = 0;
+      let totalBaseIbsCbs = 0;
+      let totalValorIbsUf = 0;
+      let totalValorIbsMun = 0;
+      let totalValorIbs = 0;
+      let totalValorCbs = 0;
+      let totalValorIs = 0;
 
       for (const item of os.items) {
         // Get part info for tax data (PECA items)
@@ -394,6 +492,17 @@ export async function POST(request: NextRequest) {
         const cfop = part?.cfop || null;
         const cst = part?.cst || null;
         const csosn = part?.csosn || null;
+
+        // Reforma Tributária (Fase 2): classificação IBS/CBS — cadastro fiscal
+        // da peça (Part) prevalece; a regra fiscal (TaxRule) complementa
+        // alíquotas/classificação e o NBS de serviços.
+        let cstIbsCbs: string | null = part?.cstIbsCbs || null;
+        let cClassTrib: string | null = part?.cClassTrib || null;
+        let nbsItem: string | null = null;
+        let aliqIbsUf: number | undefined;
+        let aliqIbsMun: number | undefined;
+        let aliqCbs: number | undefined;
+        let aliqIs: number | undefined;
 
         // Look up tax rates
         let aliqIcms = 0;
@@ -411,21 +520,52 @@ export async function POST(request: NextRequest) {
             aliqIpi = Number(taxRule.aliqIpi);
             aliqPis = Number(taxRule.aliqPis);
             aliqCofins = Number(taxRule.aliqCofins);
+            if (taxRule.cstIbsCbs) cstIbsCbs = taxRule.cstIbsCbs;
+            if (taxRule.cClassTrib) cClassTrib = taxRule.cClassTrib;
+            nbsItem = taxRule.nbs || null;
+            aliqIbsUf = Number(taxRule.aliqIbsUf) || undefined;
+            aliqIbsMun = Number(taxRule.aliqIbsMun) || undefined;
+            aliqCbs = Number(taxRule.aliqCbs) || undefined;
+            aliqIs = Number(taxRule.aliqIs) || undefined;
           }
         }
 
         const valorTotal = Number(item.totalPrice);
         const baseIcms = valorTotal;
-        const valorIcms = baseIcms * (aliqIcms / 100);
-        const valorIpi = valorTotal * (aliqIpi / 100);
-        const valorPis = valorTotal * (aliqPis / 100);
-        const valorCofins = valorTotal * (aliqCofins / 100);
+        // Motor por competência (Fases 1/2): PIS/COFINS extintos e IPI zerado
+        // a partir de mar/2027; IBS/CBS/IS "por fora" (Simples dentro do DAS zera).
+        const tributos = calcularTributosItem({
+          tipo: (item as { type?: string }).type === 'SERVICO' ? 'SERVICO' : 'PRODUTO',
+          valor: valorTotal,
+          competencia: dataEmissao,
+          regimeTributario: office?.regimeTributario,
+          ibsCbsForaDoDas: office?.ibsCbsForaDoDas,
+          aliqIcms,
+          aliqIpi,
+          aliqPis,
+          aliqCofins,
+          aliqIbsUf,
+          aliqIbsMun,
+          aliqCbs,
+          aliqIs,
+          cstIbsCbs,
+        });
+        const valorIcms = tributos.icms;
+        const valorIpi = tributos.ipi;
+        const valorPis = tributos.pis;
+        const valorCofins = tributos.cofins;
 
         totalBaseIcms += baseIcms;
         totalValorIcms += valorIcms;
         totalValorIpi += valorIpi;
         totalValorPis += valorPis;
         totalValorCofins += valorCofins;
+        totalBaseIbsCbs += round2(baseIcms);
+        totalValorIbsUf += tributos.ibsUf;
+        totalValorIbsMun += tributos.ibsMun;
+        totalValorIbs += tributos.ibs;
+        totalValorCbs += tributos.cbs;
+        totalValorIs += tributos.is;
 
         invoiceItems.push({
           tipo: item.type === 'PECA' ? 'PRODUTO' : 'SERVICO',
@@ -443,6 +583,18 @@ export async function POST(request: NextRequest) {
           valorIpi,
           valorPis,
           valorCofins,
+          cstIbsCbs,
+          cClassTrib,
+          nbs: nbsItem,
+          baseIbsCbs: round2(valorTotal),
+          aliqIbsUf: tributos.aliquotasAplicadas.ibsUf,
+          valorIbsUf: tributos.ibsUf,
+          aliqIbsMun: tributos.aliquotasAplicadas.ibsMun,
+          valorIbsMun: tributos.ibsMun,
+          valorIbs: tributos.ibs,
+          aliqCbs: tributos.aliquotasAplicadas.cbs,
+          valorCbs: tributos.cbs,
+          valorIs: tributos.is,
           partId: item.partId || null,
           officeId,
         });
@@ -486,6 +638,12 @@ export async function POST(request: NextRequest) {
           valorIpi: totalValorIpi,
           valorPis: totalValorPis,
           valorCofins: totalValorCofins,
+          baseIbsCbs: round2(totalBaseIbsCbs),
+          valorIbsUf: round2(totalValorIbsUf),
+          valorIbsMun: round2(totalValorIbsMun),
+          valorIbs: round2(totalValorIbs),
+          valorCbs: round2(totalValorCbs),
+          valorIs: round2(totalValorIs),
           observacao: os.description || null,
           serviceOrderId: os.id,
           officeId,

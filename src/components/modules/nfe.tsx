@@ -1081,6 +1081,23 @@ export function NFeModule() {
     }
   }
 
+  const handleAutorizarClientInvoice = async (invoiceId: string) => {
+    try {
+      const res = await apiFetch(`/api/client-invoices/${invoiceId}/autorizar`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      if (res.success) {
+        setAlerts(prev => [...prev, { type: 'info', message: res.message || 'NF-e autorizada na SEFAZ!' }])
+        fetchClientInvoices()
+      } else {
+        setAlerts(prev => [...prev, { type: 'error', message: res.error || 'Erro ao autorizar NF-e na SEFAZ' }])
+      }
+    } catch {
+      setAlerts(prev => [...prev, { type: 'error', message: 'Erro de conexão ao autorizar NF-e' }])
+    }
+  }
+
   const handleCancelClientInvoice = async () => {
     if (!cancelInvoiceId || !officeId) return
     setCancelLoading(true)
@@ -1483,8 +1500,8 @@ export function NFeModule() {
                             <TableCell>{inv.destNome || '—'}</TableCell>
                             <TableCell className="font-medium">{formatCurrency(inv.totalAmount)}</TableCell>
                             <TableCell>
-                              <Badge variant="outline" className={isCancelled ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
-                                {isCancelled ? 'Cancelada' : 'Emitida'}
+                              <Badge variant="outline" className={isCancelled ? 'bg-red-50 text-red-700 border-red-200' : inv.protocoloAutorizacao ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : inv.status === 'PROCESSANDO_SEFAZ' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
+                                {isCancelled ? 'Cancelada' : inv.protocoloAutorizacao ? 'Autorizada SEFAZ' : inv.status === 'PROCESSANDO_SEFAZ' ? 'Processando SEFAZ' : 'Emitida'}
                               </Badge>
                             </TableCell>
                             <TableCell className="text-sm text-zinc-500">{formatDate(inv.dataEmissao)}</TableCell>
@@ -1493,6 +1510,11 @@ export function NFeModule() {
                                 <Button size="sm" variant="ghost" onClick={() => handleViewClientInvoice(inv.id)} title="Ver nota fiscal">
                                   <Eye className="w-4 h-4" />
                                 </Button>
+                                {!isCancelled && !inv.protocoloAutorizacao && (
+                                  <Button size="sm" variant="ghost" onClick={() => handleAutorizarClientInvoice(inv.id)} title="Autorizar na SEFAZ (com IBS/CBS)" className="text-emerald-600 hover:text-emerald-700">
+                                    <Send className="w-4 h-4" />
+                                  </Button>
+                                )}
                                 {!isCancelled && (
                                   <Button size="sm" variant="ghost" onClick={() => openCancelDialog(inv.id)} className="text-red-500 hover:text-red-700" title="Cancelar nota fiscal">
                                     <Ban className="w-4 h-4" />

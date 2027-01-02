@@ -9,6 +9,7 @@ export {
   calculateIssqn,
   validateNfseData,
   generateNfseXml,
+  generateDpsXml,
   getCurrentCompetencia,
   formatNfseCurrency,
   getServicoDescricao,
@@ -20,4 +21,5 @@ export type {
   NfseServicoData,
   IssqnCalculation,
   OfficeData,
+  DpsNfseInput,
 } from './nfse-service'

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { calcularSplitPagamento } from '@/lib/fiscal/split-payment';
+import { calcularIbsCbsIsItens } from '@/lib/fiscal/venda-fiscal';
+import { round2 } from '@/lib/fiscal/reforma-tributaria';
 
 // GET /api/sales/[id] - Get sale detail
 export async function GET(
@@ -89,12 +92,36 @@ export async function PUT(
         );
       }
 
+      // Split payment (Fase 2): IBS/CBS/IS da venda e líquido na liquidação
+      const descontoFinal = discount !== undefined ? Number(discount) || 0 : Number(sale.discount);
+      const subtotalVenda = sale.items.reduce((sum, i) => sum + Number(i.totalPrice), 0);
+      const totalVenda = Math.max(0, subtotalVenda - descontoFinal);
+      let valorIbsCbsIsVenda = await calcularIbsCbsIsItens(
+        sale.officeId,
+        sale.items.map((i) => ({ partId: i.partId, valorTotal: Number(i.totalPrice) })),
+      );
+      if (subtotalVenda > 0 && totalVenda !== subtotalVenda) {
+        valorIbsCbsIsVenda = round2(valorIbsCbsIsVenda * (totalVenda / subtotalVenda));
+      }
+      const clienteVenda = sale.clientId
+        ? await db.client.findFirst({ where: { id: sale.clientId, officeId: sale.officeId }, select: { cpfCnpj: true } })
+        : null;
+      const split = calcularSplitPagamento({
+        valorTotal: totalVenda,
+        valorIbsCbsIs: valorIbsCbsIsVenda,
+        metodoPagamento: paymentMethod,
+        documentoCliente: clienteVenda?.cpfCnpj || null,
+        competencia: new Date(),
+      });
+
       const updatedSale = await db.$transaction(async (tx) => {
         const updated = await tx.sale.update({
           where: { id },
           data: {
             status: 'PAGA',
             paymentMethod,
+            valorSplit: split.valorSplit,
+            valorLiquido: split.valorLiquido,
             paidAt: new Date(),
             discount: discount !== undefined ? discount : Number(sale.discount),
             totalAmount: sale.items.reduce((sum, i) => sum + Number(i.totalPrice), 0) - (discount !== undefined ? discount : Number(sale.discount)),
@@ -121,6 +148,8 @@ export async function PUT(
             paymentDate: new Date(),
             paymentMethod,
             reference: sale.number,
+            valorSplit: split.valorSplit,
+            valorLiquido: split.valorLiquido,
             saleId: sale.id,
             officeId: sale.officeId,
           },
