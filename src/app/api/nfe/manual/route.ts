@@ -219,12 +219,12 @@ export async function POST(request: NextRequest) {
       const valorIs = round2(((item.valorTotal || 0) * (f.aliqIs ?? 0)) / 100);
       return { calc, valorIs, cstIbsCbs: f.cstIbsCbs, cClassTrib: f.cClassTrib };
     });
-    const totalBaseIbsCbs = itensCalculados.reduce((sum, c) => sum + c.calc.base, 0);
-    const totalValorIbsUf = itensCalculados.reduce((sum, c) => sum + c.calc.valorIbsUf, 0);
-    const totalValorIbsMun = itensCalculados.reduce((sum, c) => sum + c.calc.valorIbsMun, 0);
-    const totalValorIbs = itensCalculados.reduce((sum, c) => sum + c.calc.valorIbs, 0);
-    const totalValorCbs = itensCalculados.reduce((sum, c) => sum + c.calc.valorCbs, 0);
-    const totalValorIs = itensCalculados.reduce((sum, c) => sum + c.valorIs, 0);
+    const totalBaseIbsCbs = itensCalculados.reduce((sum: number, c) => sum + c.calc.base, 0);
+    const totalValorIbsUf = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorIbsUf, 0);
+    const totalValorIbsMun = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorIbsMun, 0);
+    const totalValorIbs = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorIbs, 0);
+    const totalValorCbs = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorCbs, 0);
+    const totalValorIs = itensCalculados.reduce((sum: number, c) => sum + c.valorIs, 0);
     const vNFTot = round2(totalNf + totalValorIbs + totalValorCbs + totalValorIs);
 
     // Create Invoice with Items
