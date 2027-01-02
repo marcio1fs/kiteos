@@ -19,13 +19,13 @@ const PLANS: Record<string, {
   PREMIUM: { maxOS: -1, maxClients: -1, maxParts: -1, aiAccess: true, whatsapp: true, price: 349.90, label: 'Premium' },
 };
 
-// GET /api/admin/subscriptions - Admin dashboard scoped to the caller's office
+// GET /api/admin/subscriptions - Admin dashboard DA PLATAFORMA (todas as oficinas)
 // ACCESS: apenas o DONO DO SISTEMA (requirePlatformOwner — e-mail em
 // PLATFORM_OWNER_EMAIL, fail-closed). Nenhum cliente (nem ADMIN/OWNER de
 // outra oficina) acessa a tela admin de assinaturas.
-// SECURITY FIX (A4): there is no platform-level role (only OWNER/ADMIN/EMPLOYEE
-// per office), so this endpoint must never list other offices' subscriptions.
-// Results and stats are scoped to the office in the session token.
+// NOTA (substitui o antigo escopo A4 por oficina): a proteção cross-tenant
+// agora é o próprio gate de dono do sistema — só ele lista/enxerga os dados
+// de todas as oficinas clientes; para qualquer outro usuário, 403.
 export async function GET(request: NextRequest) {
   try {
     // Apenas o dono do sistema (fail-closed via PLATFORM_OWNER_EMAIL)
@@ -42,12 +42,10 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status');
     const search = searchParams.get('search');
 
-    // SECURITY FIX (A4): scope to the caller's office only (cross-tenant fix).
-    // Search filters below therefore cannot be used as an oracle for other
-    // offices' CNPJ/e-mail/phone.
+    // Visão de plataforma (todas as oficinas) — protegida pelo gate
+    // requirePlatformOwner acima; nenhum cliente chega a esta consulta.
     const where: Record<string, unknown> = {
       deleted: false,
-      officeId: auth.payload.officeId,
     };
 
     if (plan) {
@@ -140,25 +138,16 @@ export async function GET(request: NextRequest) {
       { status: 'CANCELADA', label: 'Cancelada', count: subscriptions.filter(s => s.status === 'CANCELADA').length },
     ];
 
-    // Only the caller's office is returned (scoped above); the isOwnOffice
-    // check is kept as defense-in-depth.
-    const userOfficeId = auth.payload.officeId;
-    const enrichedSubscriptions = subscriptions.map(sub => {
-      const isOwnOffice = sub.officeId === userOfficeId;
-      return {
-        ...sub,
-        monthlyPrice: Number(sub.monthlyPrice),
-        planDetails: PLANS[sub.plan] || PLANS.FREE,
-        ownerName: isOwnOffice ? (sub.office?.users?.[0]?.name || '—') : '—',
-        ownerEmail: isOwnOffice ? (sub.office?.users?.[0]?.email || sub.office?.email || '—') : '—',
-        office: isOwnOffice ? sub.office : {
-          id: sub.office?.id,
-          name: sub.office?.name,
-          active: sub.office?.active,
-          // CNPJ, email, phone, address hidden for other offices
-        },
-      };
-    });
+    // Dono do sistema: dados completos de todas as oficinas clientes
+    // (nome/e-mail do responsável e dados cadastrais da oficina).
+    const enrichedSubscriptions = subscriptions.map(sub => ({
+      ...sub,
+      monthlyPrice: Number(sub.monthlyPrice),
+      planDetails: PLANS[sub.plan] || PLANS.FREE,
+      ownerName: sub.office?.users?.[0]?.name || '—',
+      ownerEmail: sub.office?.users?.[0]?.email || sub.office?.email || '—',
+      office: sub.office,
+    }));
 
     return NextResponse.json({
       success: true,
