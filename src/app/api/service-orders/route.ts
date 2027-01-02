@@ -44,7 +44,47 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    const serviceOrders = await db.serviceOrder.findMany({
+    // Estatísticas por status (cards do topo da lista)
+    if (searchParams.get('stats') === '1') {
+      const [grouped, atrasadasCount] = await Promise.all([
+        db.serviceOrder.groupBy({
+          by: ['status'],
+          where: { officeId, deleted: false },
+          _count: { _all: true },
+          _sum: { totalAmount: true },
+        }),
+        db.serviceOrder.count({
+          where: {
+            officeId,
+            deleted: false,
+            status: { in: ['ABERTA', 'EM_EXECUCAO'] },
+            predictedDeliveryAt: { lt: new Date() },
+          },
+        }),
+      ]);
+      return NextResponse.json({
+        success: true,
+        data: {
+          atrasadas: atrasadasCount,
+          byStatus: grouped.map((g) => ({
+            status: g.status,
+            total: g._count._all,
+            sumTotalAmount: Number(g._sum.totalAmount || 0),
+          })),
+        },
+      });
+    }
+
+    const pageParam = parseInt(searchParams.get('page') || '1');
+    const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
+    const limitParam = searchParams.get('limit');
+    const limit = limitParam
+      ? Math.min(100, Math.max(1, parseInt(limitParam) || 10))
+      : 200;
+
+    const [total, serviceOrders] = await Promise.all([
+      db.serviceOrder.count({ where }),
+      db.serviceOrder.findMany({
       where,
       include: {
         client: {
@@ -63,10 +103,17 @@ export async function GET(request: NextRequest) {
           orderBy: { createdAt: 'asc' },
         },
       },
-      orderBy: { createdAt: 'desc' },
-    });
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
 
-    return NextResponse.json({ success: true, data: serviceOrders });
+    return NextResponse.json({
+      success: true,
+      data: serviceOrders,
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
   } catch (error) {
     logger.error('Error listing service orders:', { error: error instanceof Error ? error.message : String(error) });
     return NextResponse.json(
@@ -86,6 +133,8 @@ export async function POST(request: NextRequest) {
       vehicleId,
       description,
       diagnosis,
+      entryChecklist,
+      predictedDeliveryAt,
       totalDiscount = 0,
       paymentMethod,
       items = [],
@@ -211,6 +260,8 @@ export async function POST(request: NextRequest) {
           status: 'ABERTA',
           description,
           diagnosis,
+          entryChecklist: entryChecklist || null,
+          predictedDeliveryAt: predictedDeliveryAt ? new Date(predictedDeliveryAt) : null,
           totalParts,
           totalServices,
           totalDiscount,

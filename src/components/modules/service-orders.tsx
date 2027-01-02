@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useAuthStore, apiFetch } from '@/lib/store'
+import { toast } from 'sonner'
+import { diasParada, diasAtraso, osAtrasada, rotuloPrazo } from '@/lib/os/os-helpers'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -47,6 +49,9 @@ import {
   Wrench,
   Package,
   Printer,
+  Copy,
+  RotateCcw,
+  QrCode,
   User,
   DollarSign,
   AlertTriangle,
@@ -113,6 +118,8 @@ interface ServiceOrder {
   status: OSStatus
   description?: string | null
   diagnosis?: string | null
+  entryChecklist?: string | null
+  predictedDeliveryAt?: string | null
   totalParts: number
   totalServices: number
   totalDiscount: number
@@ -239,7 +246,7 @@ function QuickAddClientDialog({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      alert('Nome do cliente é obrigatório')
+      toast.error('Nome do cliente é obrigatório')
       return
     }
     setLoading(true)
@@ -256,7 +263,7 @@ function QuickAddClientDialog({
       })
 
       if (!clientRes.success || !clientRes.data) {
-        alert(clientRes.error || 'Erro ao cadastrar cliente')
+        toast.error(clientRes.error || 'Erro ao cadastrar cliente')
         return
       }
 
@@ -289,7 +296,7 @@ function QuickAddClientDialog({
       setBrand('')
       setModel('')
     } catch {
-      alert('Erro de conexão ao cadastrar cliente')
+      toast.error('Erro de conexão ao cadastrar cliente')
     } finally {
       setLoading(false)
     }
@@ -432,10 +439,10 @@ function QuickAddVehicleDialog({
         setYear('')
         setColor('')
       } else {
-        alert(res.error || 'Erro ao cadastrar veículo')
+        toast.error(res.error || 'Erro ao cadastrar veículo')
       }
     } catch {
-      alert('Erro de conexão ao cadastrar veículo')
+      toast.error('Erro de conexão ao cadastrar veículo')
     } finally {
       setLoading(false)
     }
@@ -548,6 +555,8 @@ function OSFormDialog({
   const [selectedVehicleId, setSelectedVehicleId] = useState('')
   const [description, setDescription] = useState('')
   const [diagnosis, setDiagnosis] = useState('')
+  const [entryChecklist, setEntryChecklist] = useState('')
+  const [predictedDelivery, setPredictedDelivery] = useState('')
   const [discount, setDiscount] = useState(0)
   const [discountType, setDiscountType] = useState<'VALUE' | 'PERCENT'>('VALUE')
   const [items, setItems] = useState<ServiceOrderItem[]>([
@@ -628,6 +637,8 @@ function OSFormDialog({
       setSelectedVehicleId(editingOS.vehicleId)
       setDescription(editingOS.description || '')
       setDiagnosis(editingOS.diagnosis || '')
+      setEntryChecklist(editingOS.entryChecklist || '')
+      setPredictedDelivery(editingOS.predictedDeliveryAt ? String(editingOS.predictedDeliveryAt).slice(0, 10) : '')
       setDiscount(editingOS.totalDiscount)
       setDiscountType('VALUE')
       setItems(
@@ -648,6 +659,8 @@ function OSFormDialog({
       setSelectedVehicleId('')
       setDescription('')
       setDiagnosis('')
+      setEntryChecklist('')
+      setPredictedDelivery('')
       setDiscount(0)
       setDiscountType('VALUE')
       setItems([
@@ -726,7 +739,7 @@ function OSFormDialog({
       })
     if (insufficientStock) {
       const part = parts.find((p) => p.id === insufficientStock.partId)
-      alert(`Estoque insuficiente para "${part?.description || 'peça'}". Disponível: ${part?.quantity || 0}, Solicitado: ${insufficientStock.quantity}`)
+      toast.error(`Estoque insuficiente para "${part?.description || 'peça'}". Disponível: ${part?.quantity || 0}, Solicitado: ${insufficientStock.quantity}`)
       return
     }
 
@@ -738,6 +751,8 @@ function OSFormDialog({
         vehicleId: selectedVehicleId,
         description: description || undefined,
         diagnosis: diagnosis || undefined,
+        entryChecklist: entryChecklist.trim() || null,
+        predictedDeliveryAt: predictedDelivery ? new Date(`${predictedDelivery}T12:00:00`).toISOString() : null,
         totalDiscount: discountValue,
         items: items.map((item) => ({
           id: item.id,
@@ -972,6 +987,28 @@ function OSFormDialog({
                 value={diagnosis}
                 onChange={(e) => setDiagnosis(e.target.value)}
                 rows={3}
+              />
+            </div>
+          </div>
+
+          {/* Prazo de entrega & Checklist de entrada */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Previsão de entrega</Label>
+              <Input
+                type="date"
+                value={predictedDelivery}
+                onChange={(e) => setPredictedDelivery(e.target.value)}
+              />
+              <p className="text-[11px] text-zinc-400">A lista mostra badge quando a OS atrasar.</p>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Checklist de entrada</Label>
+              <Textarea
+                placeholder="Ex.: arranhão porta esquerda, estepe ok, manual no porta-luvas..."
+                value={entryChecklist}
+                onChange={(e) => setEntryChecklist(e.target.value)}
+                rows={2}
               />
             </div>
           </div>
@@ -1339,11 +1376,13 @@ function PaymentDialog({
   onClose,
   onConfirm,
   loading,
+  onPix,
 }: {
   open: boolean
   onClose: () => void
   onConfirm: (method: string) => Promise<void>
   loading: boolean
+  onPix?: () => void
 }) {
   const [method, setMethod] = useState('')
 
@@ -1367,6 +1406,16 @@ function PaymentDialog({
               </SelectContent>
             </Select>
           </div>
+          {method === 'PIX' && onPix && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onPix}
+              className="w-full border-blue-300 text-blue-700 hover:bg-blue-50 gap-2"
+            >
+              <QrCode className="w-4 h-4" /> Gerar PIX com QR (Mercado Pago)
+            </Button>
+          )}
         </div>
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>
@@ -1394,11 +1443,15 @@ function OSDetail({
   onBack,
   onStatusChange,
   onEdit,
+  onDuplicateCreated,
+  onPaid,
 }: {
   os: ServiceOrder
   onBack: () => void
   onStatusChange: (id: string, status: OSStatus, paymentMethod?: string) => Promise<void>
   onEdit: (os: ServiceOrder) => void
+  onDuplicateCreated?: (newOs: ServiceOrder) => void
+  onPaid?: () => void
 }) {
   const [statusLoading, setStatusLoading] = useState(false)
   const [paymentOpen, setPaymentOpen] = useState(false)
@@ -1411,6 +1464,11 @@ function OSDetail({
   const [showClientInvoice, setShowClientInvoice] = useState(false)
   const [clientInvoiceData, setClientInvoiceData] = useState<ClientInvoiceData | null>(null)
   const [generatingNF, setGeneratingNF] = useState(false)
+  const [generatingNfse, setGeneratingNfse] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
+  const [showOsPix, setShowOsPix] = useState(false)
+  const [osPixData, setOsPixData] = useState<{ qrCode: string; qrCodeBase64: string | null; amount: number; number: string } | null>(null)
+  const [osPixChecking, setOsPixChecking] = useState(false)
 
   // WhatsApp integration state
   const [waEnabled, setWaEnabled] = useState(false)
@@ -1520,12 +1578,128 @@ function OSDetail({
           setShowClientInvoice(true)
         }
       } else {
-        alert(res.error || 'Erro ao emitir nota fiscal')
+        toast.error(res.error || 'Erro ao emitir nota fiscal')
       }
     } catch {
-      alert('Erro de conexão ao emitir nota fiscal')
+      toast.error('Erro de conexão ao emitir nota fiscal')
     } finally {
       setGeneratingNF(false)
+    }
+  }
+
+  // Duplicar OS (retorno/garantia): nova OS com mesmo cliente, veículo e itens
+  const handleDuplicateOS = async () => {
+    if (!office || duplicating) return
+    if (!window.confirm(`Criar uma nova OS a partir da ${os.number} (mesmo cliente, veículo e itens)? As peças serão baixadas do estoque novamente.`)) return
+    setDuplicating(true)
+    try {
+      const res = await apiFetch('/api/service-orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          officeId: office.id,
+          clientId: os.clientId,
+          vehicleId: os.vehicleId,
+          description: `Retorno/Garantia — cópia da OS ${os.number}${os.description ? `: ${os.description}` : ''}`,
+          diagnosis: os.diagnosis || undefined,
+          entryChecklist: os.entryChecklist || undefined,
+          predictedDeliveryAt: os.predictedDeliveryAt || undefined,
+          totalDiscount: os.totalDiscount || 0,
+          items: os.items.map((item) => ({
+            type: item.type,
+            description: item.description,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            partId: item.type === 'PECA' ? (item.partId || undefined) : undefined,
+            mechanicId: item.type === 'SERVICO' ? (item.mechanicId || undefined) : undefined,
+            commissionPct: item.type === 'SERVICO' && item.mechanicId ? (item.commissionPct || 0) : undefined,
+          })),
+        }),
+      })
+      if (res.success && res.data) {
+        toast.success(`Nova OS ${res.data.number} criada a partir da ${os.number}`)
+        if (onDuplicateCreated) onDuplicateCreated(res.data as ServiceOrder)
+        else onBack()
+      } else {
+        toast.error(res.error || 'Erro ao duplicar a OS')
+      }
+    } catch {
+      toast.error('Erro de conexão ao duplicar a OS')
+    } finally {
+      setDuplicating(false)
+    }
+  }
+
+  // NFS-e padrão nacional a partir da OS
+  const handleEmitNfse = async () => {
+    if (!office || generatingNfse) return
+    setGeneratingNfse(true)
+    try {
+      const res = await apiFetch('/api/nfse/from-os', {
+        method: 'POST',
+        body: JSON.stringify({ officeId: office.id, serviceOrderId: os.id }),
+      })
+      if (res.success) {
+        toast.success(`NFS-e gerada para a OS ${os.number}`)
+      } else if (String(res.error || '').toLowerCase().includes('já')) {
+        toast.info('Esta OS já tem NFS-e emitida')
+      } else {
+        toast.error(res.error || 'Erro ao emitir NFS-e')
+      }
+    } catch {
+      toast.error('Erro de conexão ao emitir NFS-e')
+    } finally {
+      setGeneratingNfse(false)
+    }
+  }
+
+  // PIX Mercado Pago no pagamento da OS (QR + polling/baixa automática)
+  const checkOsPixStatus = async () => {
+    if (!osPixData || osPixChecking) return
+    setOsPixChecking(true)
+    try {
+      const res = await apiFetch(`/api/mercadopago/os-pix?officeId=${office?.id}&serviceOrderId=${os.id}&refresh=true`)
+      if (res.success && res.data?.status === 'PAGA') {
+        setShowOsPix(false)
+        setOsPixData(null)
+        toast.success(`PIX aprovado! OS ${os.number} paga.`)
+        if (onPaid) onPaid()
+      }
+    } catch { /* segue aguardando */ } finally { setOsPixChecking(false) }
+  }
+
+  useEffect(() => {
+    if (!showOsPix || !osPixData) return
+    const t = setInterval(() => { void checkOsPixStatus() }, 4000)
+    return () => clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showOsPix, osPixData?.number])
+
+  const handleGenerateOsPix = async () => {
+    if (!office) return
+    setPaymentOpen(false)
+    try {
+      const cfg = await apiFetch(`/api/mercadopago/config?officeId=${office.id}`)
+      if (!(cfg.success && cfg.data?.enabled && cfg.data?.configured)) {
+        toast.error('Mercado Pago da oficina não configurado (Perfil da Oficina → Mercado Pago). Você pode registrar o PIX manualmente.')
+        return
+      }
+      const res = await apiFetch('/api/mercadopago/os-pix', {
+        method: 'POST',
+        body: JSON.stringify({ officeId: office.id, serviceOrderId: os.id }),
+      })
+      if (!res.success || !res.data?.qrCode) {
+        toast.error(res.error || 'Não foi possível gerar o PIX da OS')
+        return
+      }
+      setOsPixData({
+        qrCode: res.data.qrCode,
+        qrCodeBase64: res.data.qrCodeBase64 || null,
+        amount: Number(res.data.amount),
+        number: res.data.number,
+      })
+      setShowOsPix(true)
+    } catch {
+      toast.error('Erro de conexão ao gerar o PIX')
     }
   }
 
@@ -1609,6 +1783,33 @@ function OSDetail({
               </CardHeader>
               <CardContent>
                 <p className="text-sm text-zinc-700 whitespace-pre-wrap">{os.diagnosis}</p>
+              </CardContent>
+            </Card>
+          )}
+          {os.entryChecklist && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-semibold text-zinc-500 uppercase tracking-wide">Checklist de entrada</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm text-zinc-700 whitespace-pre-wrap">{os.entryChecklist}</p>
+              </CardContent>
+            </Card>
+          )}
+          {os.predictedDeliveryAt && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-semibold text-zinc-500 uppercase tracking-wide">Previsão de entrega</CardTitle>
+              </CardHeader>
+              <CardContent className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-bold text-zinc-900">{formatDate(os.predictedDeliveryAt)}</span>
+                {osAtrasada(os) ? (
+                  <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200 text-xs">
+                    Atrasada há {diasAtraso(os)}d
+                  </Badge>
+                ) : rotuloPrazo(os) ? (
+                  <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-xs">{rotuloPrazo(os)}</Badge>
+                ) : null}
               </CardContent>
             </Card>
           )}
@@ -1774,11 +1975,52 @@ function OSDetail({
         {os.status !== 'CANCELADA' && os.status !== 'PAGA' && (
           <Button
             variant="outline"
-            onClick={() => handleStatusChange('CANCELADA')}
+            onClick={() => { if (window.confirm('Cancelar esta OS? As peças voltarão ao estoque.')) handleStatusChange('CANCELADA') }}
             disabled={statusLoading}
             className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200 gap-2"
           >
             <XCircle className="w-4 h-4" /> Cancelar OS
+          </Button>
+        )}
+        {os.status === 'FINALIZADA' && (
+          <Button
+            variant="outline"
+            onClick={() => handleStatusChange('EM_EXECUCAO')}
+            disabled={statusLoading}
+            className="border-amber-300 text-amber-700 hover:bg-amber-50 gap-2"
+          >
+            <RotateCcw className="w-4 h-4" /> Reabrir execução
+          </Button>
+        )}
+        {os.status === 'EM_EXECUCAO' && (
+          <Button
+            variant="outline"
+            onClick={() => handleStatusChange('ABERTA')}
+            disabled={statusLoading}
+            className="border-zinc-300 text-zinc-600 hover:bg-zinc-50 gap-2"
+          >
+            <RotateCcw className="w-4 h-4" /> Voltar para Aberta
+          </Button>
+        )}
+        {os.status !== 'CANCELADA' && (
+          <Button
+            variant="outline"
+            onClick={() => void handleDuplicateOS()}
+            disabled={duplicating || statusLoading}
+            className="border-blue-300 text-blue-700 hover:bg-blue-50 gap-2"
+            title="Criar nova OS (retorno/garantia) com os mesmos itens"
+          >
+            {duplicating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />} Duplicar OS
+          </Button>
+        )}
+        {(os.status === 'FINALIZADA' || os.status === 'PAGA') && (
+          <Button
+            variant="outline"
+            onClick={() => void handleEmitNfse()}
+            disabled={generatingNfse}
+            className="border-violet-300 text-violet-700 hover:bg-violet-50 gap-2"
+          >
+            {generatingNfse ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />} Emitir NFS-e
           </Button>
         )}
         {/* Print Buttons */}
@@ -1854,7 +2096,67 @@ function OSDetail({
         onClose={() => setPaymentOpen(false)}
         onConfirm={(method) => handleStatusChange('PAGA', method)}
         loading={statusLoading}
+        onPix={() => void handleGenerateOsPix()}
       />
+
+      {/* PIX Mercado Pago da OS */}
+      <Dialog open={showOsPix} onOpenChange={setShowOsPix}>
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <QrCode className="w-5 h-5 text-blue-600" /> Receber OS {osPixData?.number || os.number} via PIX
+            </DialogTitle>
+          </DialogHeader>
+          {osPixData && (
+            <div className="space-y-3 py-1">
+              <div className="text-center">
+                <p className="text-xs text-zinc-500">Mercado Pago da oficina</p>
+                <p className="text-3xl font-extrabold text-zinc-900">{formatCurrency(osPixData.amount)}</p>
+              </div>
+              {osPixData.qrCodeBase64 ? (
+                <img
+                  src={`data:image/png;base64,${osPixData.qrCodeBase64}`}
+                  alt="QR Code PIX"
+                  className="w-56 h-56 mx-auto rounded-xl border border-zinc-200 bg-white"
+                />
+              ) : (
+                <p className="text-sm text-zinc-500 text-center">QR Code indisponível — use o copia e cola abaixo.</p>
+              )}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-zinc-600">PIX copia e cola</Label>
+                <div className="flex gap-2">
+                  <Input readOnly value={osPixData.qrCode} className="font-mono text-[11px]" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0 gap-1"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(osPixData.qrCode)
+                        toast.success('Código PIX copiado')
+                      } catch {
+                        toast.error('Não foi possível copiar automaticamente — selecione o código e copie')
+                      }
+                    }}
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Copiar
+                  </Button>
+                </div>
+              </div>
+              <p className="flex items-center justify-center gap-2 text-sm text-zinc-500">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" /> Aguardando o pagamento do cliente...
+              </p>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setShowOsPix(false)}>Fechar</Button>
+            <Button onClick={() => void checkOsPixStatus()} disabled={osPixChecking} className="bg-blue-600 hover:bg-blue-700 text-white gap-1">
+              {osPixChecking ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Já paguei — verificar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Receipt Modal */}
       <Dialog open={showReceipt} onOpenChange={setShowReceipt}>
@@ -1916,6 +2218,7 @@ export function ServiceOrdersModule() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const limit = 10
+  const [stats, setStats] = useState<{ atrasadas: number; byStatus: { status: string; total: number; sumTotalAmount: number }[] } | null>(null)
 
   const [selectedOS, setSelectedOS] = useState<ServiceOrder | null>(null)
   const [editingOS, setEditingOS] = useState<ServiceOrder | null>(null)
@@ -1937,8 +2240,12 @@ export function ServiceOrdersModule() {
       const res = await apiFetch(`/api/service-orders?${params.toString()}`)
       if (res && res.success && Array.isArray(res.data)) {
         setOrders(res.data)
-        const total = res.data.length
-        setTotalPages(Math.max(1, Math.ceil(total / limit)))
+        const total = res.pagination?.total ?? res.data.length
+        setTotalPages(res.pagination?.totalPages ?? Math.max(1, Math.ceil(total / limit)))
+        // Cards de estatísticas (sem paginação)
+        apiFetch(`/api/service-orders?officeId=${officeId}&stats=1`)
+          .then((r) => { if (r.success) setStats(r.data) })
+          .catch(() => {})
       } else {
         setOrders([])
       }
@@ -1961,13 +2268,24 @@ export function ServiceOrdersModule() {
         body: JSON.stringify({ status: newStatus, paymentMethod }),
       })
       if (res.success) {
+        const frases: Partial<Record<OSStatus, string>> = {
+          EM_EXECUCAO: 'OS em execução',
+          FINALIZADA: 'OS finalizada — cliente avisado',
+          PAGA: 'Pagamento registrado',
+          CANCELADA: 'OS cancelada (estoque estornado)',
+          ABERTA: 'OS voltou para Aberta',
+        }
+        toast.success(frases[newStatus] || 'Status atualizado')
         await fetchOrders()
         // Refresh detail view
         const detailRes = await apiFetch(`/api/service-orders/${id}`)
         if (detailRes.success) setSelectedOS(detailRes.data)
+      } else {
+        toast.error(res.error || 'Erro ao alterar o status da OS')
       }
     } catch (err) {
       console.error('Error changing status:', err)
+      toast.error('Erro de conexão ao alterar o status')
     }
   }
 
@@ -1980,6 +2298,8 @@ export function ServiceOrdersModule() {
     setFormOpen(true)
   }
 
+  const statOf = (s: string) => stats?.byStatus.find((b) => b.status === s)
+
   // Detail view
   if (selectedOS) {
     return (
@@ -1989,6 +2309,12 @@ export function ServiceOrdersModule() {
           onBack={() => setSelectedOS(null)}
           onStatusChange={handleStatusChange}
           onEdit={handleEdit}
+          onDuplicateCreated={(newOs) => { setSelectedOS(newOs); fetchOrders() }}
+          onPaid={async () => {
+            const detailRes = await apiFetch(`/api/service-orders/${selectedOS.id}`)
+            if (detailRes.success) setSelectedOS(detailRes.data)
+            fetchOrders()
+          }}
         />
         <OSFormDialog
           open={formOpen}
@@ -2043,6 +2369,36 @@ export function ServiceOrdersModule() {
         </div>
       </div>
 
+      {/* KPIs por status */}
+      {stats && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className="text-lg font-bold text-zinc-900">{statOf('ABERTA')?.total ?? 0} <span className="text-xs font-medium text-zinc-500">· {formatCurrency(statOf('ABERTA')?.sumTotalAmount ?? 0)}</span></p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Abertas</p>
+            </CardContent>
+          </Card>
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className="text-lg font-bold text-yellow-700">{statOf('EM_EXECUCAO')?.total ?? 0} <span className="text-xs font-medium text-zinc-500">· {formatCurrency(statOf('EM_EXECUCAO')?.sumTotalAmount ?? 0)}</span></p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Em execução</p>
+            </CardContent>
+          </Card>
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className="text-lg font-bold text-amber-700">{statOf('FINALIZADA')?.total ?? 0} <span className="text-xs font-medium text-zinc-500">· {formatCurrency(statOf('FINALIZADA')?.sumTotalAmount ?? 0)}</span></p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Aguardando pagamento</p>
+            </CardContent>
+          </Card>
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className={`text-lg font-bold ${stats.atrasadas > 0 ? 'text-red-600' : 'text-zinc-900'}`}>{stats.atrasadas}</p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Atrasadas</p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {/* Table */}
       <Card>
         <CardContent className="p-0">
@@ -2080,7 +2436,10 @@ export function ServiceOrdersModule() {
                         onClick={() => setSelectedOS(os)}
                       >
                         <TableCell className="font-medium text-zinc-900">{os.number}</TableCell>
-                        <TableCell>{os.client?.name || '—'}</TableCell>
+                        <TableCell>
+                          <div>{os.client?.name || '—'}</div>
+                          {(() => { const names = [...new Set((os.items || []).filter((i) => i.mechanic?.name).map((i) => i.mechanic!.name))]; return names.length > 0 ? <div className="text-xs text-zinc-400">Mec.: {names.join(', ')}</div> : null })()}
+                        </TableCell>
                         <TableCell>
                           <span className="font-medium">{os.vehicle?.plate || '—'}</span>
                           <span className="text-zinc-500 ml-1">
@@ -2089,6 +2448,17 @@ export function ServiceOrdersModule() {
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={os.status as OSStatus} />
+                          <div className="flex flex-col items-start gap-1 mt-1">
+                            {osAtrasada(os) && (
+                              <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200 text-[10px]">Atrasada há {diasAtraso(os)}d</Badge>
+                            )}
+                            {!osAtrasada(os) && rotuloPrazo(os) && (
+                              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-[10px]">{rotuloPrazo(os)}</Badge>
+                            )}
+                            {(os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && diasParada(os.updatedAt) >= 3 && (
+                              <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px]">parada há {diasParada(os.updatedAt)}d</Badge>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-right font-medium text-emerald-700">
                           {formatCurrency(os.totalAmount)}
@@ -2112,6 +2482,13 @@ export function ServiceOrdersModule() {
                       <span className="font-semibold text-zinc-900">{os.number}</span>
                       <StatusBadge status={os.status as OSStatus} />
                     </div>
+                    {(osAtrasada(os) || rotuloPrazo(os) || ((os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && diasParada(os.updatedAt) >= 3)) && (
+                      <div className="flex flex-wrap gap-1 mb-2">
+                        {osAtrasada(os) && <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200 text-[10px]">Atrasada há {diasAtraso(os)}d</Badge>}
+                        {!osAtrasada(os) && rotuloPrazo(os) && <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-[10px]">{rotuloPrazo(os)}</Badge>}
+                        {(os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && diasParada(os.updatedAt) >= 3 && <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px]">parada há {diasParada(os.updatedAt)}d</Badge>}
+                      </div>
+                    )}
                     <p className="text-sm text-zinc-700">{os.client?.name || '—'}</p>
                     <p className="text-xs text-zinc-500">
                       {os.vehicle ? `${os.vehicle.plate} - ${os.vehicle.brand || ''} ${os.vehicle.model || ''}` : '—'}

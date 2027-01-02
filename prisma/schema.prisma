@@ -224,6 +224,8 @@ model ServiceOrder {
   status          String   @default("ABERTA") // ABERTA, EM_EXECUCAO, FINALIZADA, PAGA, CANCELADA
   description     String?
   diagnosis       String?
+  entryChecklist  String? // Checklist de entrada do veículo (avarias/pertences)
+  predictedDeliveryAt DateTime? // Previsão de entrega combinada com o cliente
   totalParts      Decimal  @default(0) // FIX: Float→Decimal
   totalServices   Decimal  @default(0)
   totalDiscount   Decimal  @default(0)

@@ -16,6 +16,8 @@ interface OSReceiptProps {
     status: string
     description?: string | null
     diagnosis?: string | null
+    entryChecklist?: string | null
+    predictedDeliveryAt?: string | null
     totalParts: number
     totalServices: number
     totalDiscount: number
@@ -235,6 +237,16 @@ function ReceiptContent({ os, office, mode }: Omit<OSReceiptProps, 'onClose'>) {
             <strong>Diagnóstico:</strong> {os.diagnosis}
           </div>
         )}
+        {os.predictedDeliveryAt && (
+          <div>
+            <strong>Previsão de entrega:</strong> {formatDate(os.predictedDeliveryAt)}
+          </div>
+        )}
+        {os.entryChecklist && (
+          <div>
+            <strong>Checklist de entrada:</strong> {os.entryChecklist}
+          </div>
+        )}
       </div>
 
       <DashedLine />
@@ -367,6 +379,24 @@ function ReceiptContent({ os, office, mode }: Omit<OSReceiptProps, 'onClose'>) {
           )}
         </div>
       )}
+
+      <DashedLine />
+
+      {/* ===== SIGNATURES ===== */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px' }}>
+        <div style={{ flex: 1, textAlign: 'center' }}>
+          <div style={{ borderTop: '1px solid #999', marginTop: '38px', paddingTop: '4px', fontSize: '11px' }}>
+            Cliente
+            {os.client?.name ? <div>{os.client.name}</div> : null}
+          </div>
+        </div>
+        <div style={{ flex: 1, textAlign: 'center' }}>
+          <div style={{ borderTop: '1px solid #999', marginTop: '38px', paddingTop: '4px', fontSize: '11px' }}>
+            Oficina
+            <div>{office.name}</div>
+          </div>
+        </div>
+      </div>
 
       <DashedLine />
 
