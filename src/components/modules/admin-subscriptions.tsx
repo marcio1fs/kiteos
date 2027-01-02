@@ -40,6 +40,7 @@ import {
   CheckCircle2,
   Clock,
   Shield,
+  Power,
 } from 'lucide-react'
 
 // =============================================
@@ -152,6 +153,7 @@ export function AdminSubscriptionsModule() {
   const [filterPlan, setFilterPlan] = useState<string>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [selectedSubscriber, setSelectedSubscriber] = useState<SubscriberData | null>(null)
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
 
   if (!user?.isPlatformOwner) {
     return (
@@ -184,6 +186,35 @@ export function AdminSubscriptionsModule() {
       setLoading(false)
     }
   }, [search, filterPlan, filterStatus])
+
+  // Ações do dono do sistema: estender teste grátis, ativar/desativar plano
+  const handleAdminAction = async (
+    target: SubscriberData,
+    acao: 'ESTENDER_TRIAL' | 'ATIVAR' | 'DESATIVAR',
+    dias?: number,
+  ) => {
+    if (acao === 'DESATIVAR' && !window.confirm(`Desativar a assinatura de ${target.office?.name || 'desta oficina'}? Ela volta ao plano FREE.`)) return
+    if (acao === 'ATIVAR' && !window.confirm(`Ativar manualmente o plano ${target.plan} de ${target.office?.name || 'desta oficina'}?`)) return
+    setActionLoadingId(target.id)
+    try {
+      const res = await apiFetch('/api/admin/subscriptions', {
+        method: 'PUT',
+        body: JSON.stringify({ id: target.id, acao, dias }),
+      })
+      if (res.success && res.data) {
+        const updated = res.data
+        setSubscribers(prev => prev.map(s => (s.id === updated.id ? { ...s, ...updated } : s)))
+        setSelectedSubscriber(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev))
+        fetchData()
+      } else {
+        alert(res.error || 'Erro ao executar ação na assinatura')
+      }
+    } catch {
+      alert('Erro de conexão')
+    } finally {
+      setActionLoadingId(null)
+    }
+  }
 
   useEffect(() => {
     fetchData()
@@ -351,6 +382,50 @@ export function AdminSubscriptionsModule() {
             </CardContent>
           </Card>
         </div>
+        {/* ===== AÇÕES DO DONO DO SISTEMA ===== */}
+        <Card className="border-zinc-200/60">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Power className="w-5 h-5 text-emerald-600" />
+              Ações — Dono do Sistema
+            </CardTitle>
+            <CardDescription>
+              Estenda o teste grátis se o cliente testar e gostar, ou ative/desative o plano manualmente.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap items-center gap-2">
+              {sub.trialEndDate && (
+                <>
+                  <Button type="button" variant="outline" size="sm" disabled={actionLoadingId === sub.id} onClick={() => handleAdminAction(sub, 'ESTENDER_TRIAL', 7)}>
+                    <Clock className="w-4 h-4 mr-1" /> Estender teste +7 dias
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={actionLoadingId === sub.id} onClick={() => handleAdminAction(sub, 'ESTENDER_TRIAL', 15)}>
+                    <Clock className="w-4 h-4 mr-1" /> +15 dias
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={actionLoadingId === sub.id} onClick={() => handleAdminAction(sub, 'ESTENDER_TRIAL', 30)}>
+                    <Clock className="w-4 h-4 mr-1" /> +30 dias
+                  </Button>
+                </>
+              )}
+              {sub.status === 'CANCELADA' ? (
+                <Button type="button" size="sm" disabled={actionLoadingId === sub.id} onClick={() => handleAdminAction(sub, 'ATIVAR')}>
+                  <Power className="w-4 h-4 mr-1" /> Ativar plano
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" size="sm" className="text-red-600 border-red-200 hover:bg-red-50" disabled={actionLoadingId === sub.id} onClick={() => handleAdminAction(sub, 'DESATIVAR')}>
+                  <Power className="w-4 h-4 mr-1" /> Desativar assinatura
+                </Button>
+              )}
+            </div>
+            {sub.trialEndDate && (
+              <p className="text-xs text-blue-600 mt-2">Teste grátis até {formatDate(sub.trialEndDate)} — estender soma dias a partir dessa data (ou de hoje, se já expirou).</p>
+            )}
+            {actionLoadingId === sub.id && (
+              <p className="text-xs text-zinc-500 mt-2 flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Aplicando...</p>
+            )}
+          </CardContent>
+        </Card>
       </div>
     )
   }
@@ -616,8 +691,45 @@ export function AdminSubscriptionsModule() {
                         <td className="px-4 py-3 text-zinc-500">
                           {formatDate(sub.createdAt)}
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          <ChevronRight className="w-4 h-4 text-zinc-400" />
+                        <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                            {sub.trialEndDate && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                title="Estender teste grátis +7 dias"
+                                disabled={actionLoadingId === sub.id}
+                                onClick={() => handleAdminAction(sub, 'ESTENDER_TRIAL', 7)}
+                              >
+                                <Clock className="w-4 h-4 text-blue-600" />
+                              </Button>
+                            )}
+                            {sub.status === 'CANCELADA' ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                title="Ativar plano"
+                                disabled={actionLoadingId === sub.id}
+                                onClick={() => handleAdminAction(sub, 'ATIVAR')}
+                              >
+                                <Power className="w-4 h-4 text-emerald-600" />
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                title="Desativar assinatura"
+                                disabled={actionLoadingId === sub.id}
+                                onClick={() => handleAdminAction(sub, 'DESATIVAR')}
+                              >
+                                <Power className="w-4 h-4 text-red-500" />
+                              </Button>
+                            )}
+                            <ChevronRight className="w-4 h-4 text-zinc-400" />
+                          </div>
                         </td>
                       </tr>
                     )
