@@ -98,6 +98,32 @@ export async function GET(request: NextRequest) {
       },
     });
 
+    // Mês anterior (delta da dashboard) + a receber vencendo hoje/atrasado
+    const prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
+    const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
+    const todayEnd = new Date(now); todayEnd.setHours(23, 59, 59, 999);
+
+    const [recebidoMesAnterior, pagoMesAnterior, receberVencendoHojeAgg, receberAtrasadoAgg] = await Promise.all([
+      db.financialEntry.aggregate({
+        where: { officeId, deleted: false, type: 'RECEBER', status: 'PAGO', paymentDate: { gte: prevStart, lte: prevEnd } },
+        _sum: { totalAmount: true },
+      }),
+      db.financialEntry.aggregate({
+        where: { officeId, deleted: false, type: 'PAGAR', status: 'PAGO', paymentDate: { gte: prevStart, lte: prevEnd } },
+        _sum: { totalAmount: true },
+      }),
+      db.financialEntry.aggregate({
+        where: { officeId, deleted: false, type: 'RECEBER', status: 'PENDENTE', dueDate: { gte: todayStart, lte: todayEnd } },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+      }),
+      db.financialEntry.aggregate({
+        where: { officeId, deleted: false, type: 'RECEBER', status: 'ATRASADO' },
+        _sum: { totalAmount: true },
+      }),
+    ]);
+
     // Entries by category
     const entriesByCategory = await db.financialEntry.groupBy({
       by: ['category', 'type'],
@@ -191,6 +217,13 @@ export async function GET(request: NextRequest) {
         totalRecebidoMes: Number(totalRecebidoMes._sum.totalAmount || 0),
         totalPagoMes: Number(totalPagoMes._sum.totalAmount || 0),
         saldoMes: Number(totalRecebidoMes._sum.totalAmount || 0) - Number(totalPagoMes._sum.totalAmount || 0),
+        totalRecebidoMesAnterior: Number(recebidoMesAnterior._sum.totalAmount || 0),
+        totalPagoMesAnterior: Number(pagoMesAnterior._sum.totalAmount || 0),
+        receberVencendoHoje: {
+          total: Number(receberVencendoHojeAgg._sum.totalAmount || 0),
+          count: receberVencendoHojeAgg._count._all,
+        },
+        receberAtrasado: Number(receberAtrasadoAgg._sum.totalAmount || 0),
         overdueCount,
         pendingCount,
         entriesByCategory: entriesByCategory.map((item) => ({
