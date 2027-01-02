@@ -232,6 +232,12 @@ model ServiceOrder {
   totalAmount     Decimal  @default(0)
   paymentMethod   String?  // PIX, CARTAO, DINHEIRO
   paidAt          DateTime?
+  installments    Int      @default(1) // nº de parcelas do pagamento (cartão 1-12x)
+  amountReceived  Decimal? // valor recebido em dinheiro (referência p/ troco)
+  photos          String?  // JSON: fotos da OS (data URLs comprimidas no cliente)
+  approvalToken   String?  // token público p/ aprovação do orçamento pelo cliente
+  approvedAt      DateTime?
+  approvedBy      String?  // nome informado por quem aprovou
   deleted         Boolean  @default(false)
   clientId        String
   client          Client   @relation(fields: [clientId], references: [id], onDelete: Restrict) // FIX
@@ -254,6 +260,7 @@ model ServiceOrder {
   @@index([status])
   @@index([createdAt])
   @@index([officeId, status])
+  @@index([approvalToken])
   @@map("service_orders")
 }
 
