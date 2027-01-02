@@ -7,16 +7,20 @@ import { parsePhotos, MAX_FOTOS_OS, MAX_FOTO_CHARS } from '@/lib/os/os-helpers';
 // Fotos da OS (data URLs comprimidas no cliente, mesmo padrão do logo da oficina).
 // POST adiciona uma foto; DELETE remove pelo índice. Máx. MAX_FOTOS_OS por OS.
 
-async function loadOs(request: NextRequest, id: string) {
+type LoadOsResult =
+  | { error: { message: string; status: number } }
+  | { os: { id: string; officeId: string; status: string; photos: string | null } };
+
+async function loadOs(request: NextRequest, id: string): Promise<LoadOsResult> {
   const auth = await requireAuth(request);
-  if (!auth.payload) return { error: auth.error } as const;
+  if (!auth.payload) return { error: auth.error };
   const os = await db.serviceOrder.findFirst({
     where: { id, deleted: false },
     select: { id: true, officeId: true, status: true, photos: true },
   });
-  if (!os) return { error: { message: 'Ordem de serviço não encontrada', status: 404 } } as const;
-  if (os.officeId !== auth.payload.officeId) return { error: { message: 'Acesso negado', status: 403 } } as const;
-  return { os } as const;
+  if (!os) return { error: { message: 'Ordem de serviço não encontrada', status: 404 } };
+  if (os.officeId !== auth.payload.officeId) return { error: { message: 'Acesso negado', status: 403 } };
+  return { os };
 }
 
 // POST /api/service-orders/[id]/photos - Adiciona uma foto { photo: "data:image/..." }
