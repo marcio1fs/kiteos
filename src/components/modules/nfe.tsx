@@ -84,6 +84,12 @@ interface InvoiceItem {
   valorIpi: number
   valorPis: number
   valorCofins: number
+  // Reforma Tributária — grupo IBSCBS/IS do item
+  cstIbsCbs?: string | null
+  cClassTrib?: string | null
+  valorIbs?: number
+  valorCbs?: number
+  valorIs?: number
   lote: string | null
   validade: string | null
   localizacao: string | null
@@ -121,6 +127,14 @@ interface Invoice {
   valorIpi: number
   valorPis: number
   valorCofins: number
+  // Reforma Tributária — totais IBSCBSTot/vNFTot
+  baseIbsCbs?: number
+  valorIbsUf?: number
+  valorIbsMun?: number
+  valorIbs?: number
+  valorCbs?: number
+  valorIs?: number
+  vNFTot?: number
   totalNf: number
   status: string
   observacao: string | null
@@ -370,6 +384,12 @@ export function NFeModule() {
     aliqIpi: number
     aliqPis: number
     aliqCofins: number
+    cstIbsCbs: string | null
+    cClassTrib: string | null
+    aliqIbsUf: number
+    aliqIbsMun: number
+    aliqCbs: number
+    aliqIs: number
     state: string
     active: boolean
   }>>([])
@@ -386,6 +406,12 @@ export function NFeModule() {
     aliqIpi: 0,
     aliqPis: 1.65,
     aliqCofins: 7.6,
+    cstIbsCbs: '000',
+    cClassTrib: '',
+    aliqIbsUf: 0.05,
+    aliqIbsMun: 0.05,
+    aliqCbs: 10.4,
+    aliqIs: 0,
     state: 'BA',
   })
 
@@ -429,7 +455,7 @@ export function NFeModule() {
       if (res.success) {
         setAlerts(prev => [...prev, { type: 'info', message: 'Regra fiscal criada com sucesso!' }])
         setNewTaxRuleOpen(false)
-        setNewTaxRuleForm({ ncm: '', cfop: '5102', cst: '', csosn: '102', aliqIcms: 18, aliqIpi: 0, aliqPis: 1.65, aliqCofins: 7.6, state: 'BA' })
+        setNewTaxRuleForm({ ncm: '', cfop: '5102', cst: '', csosn: '102', aliqIcms: 18, aliqIpi: 0, aliqPis: 1.65, aliqCofins: 7.6, cstIbsCbs: '000', cClassTrib: '', aliqIbsUf: 0.05, aliqIbsMun: 0.05, aliqCbs: 10.4, aliqIs: 0, state: 'BA' })
         fetchTaxRules()
       } else {
         setAlerts(prev => [...prev, { type: 'error', message: res.errors?.join(', ') || 'Erro ao criar regra fiscal' }])
@@ -1143,8 +1169,8 @@ export function NFeModule() {
               <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider truncate">Impostos Escriturados</p>
               <h3 className="text-2xl font-bold text-zinc-900 mt-1 truncate">
                 {formatCurrency(
-                  invoices.reduce((s, i) => s + Number(i.valorIcms || 0) + Number(i.valorIpi || 0) + Number(i.valorPis || 0) + Number(i.valorCofins || 0), 0) +
-                  clientInvoices.reduce((s, i) => s + Number(i.valorIcms || 0) + Number(i.valorIpi || 0) + Number(i.valorPis || 0) + Number(i.valorCofins || 0), 0)
+                  invoices.reduce((s, i) => s + Number(i.valorIcms || 0) + Number(i.valorIpi || 0) + Number(i.valorPis || 0) + Number(i.valorCofins || 0) + Number(i.valorIbs || 0) + Number(i.valorCbs || 0) + Number(i.valorIs || 0), 0) +
+                  clientInvoices.reduce((s, i) => s + Number(i.valorIcms || 0) + Number(i.valorIpi || 0) + Number(i.valorPis || 0) + Number(i.valorCofins || 0) + Number((i as any).valorIbs || 0) + Number((i as any).valorCbs || 0) + Number((i as any).valorIs || 0), 0)
                 )}
               </h3>
               <p className="text-xs text-amber-700 font-medium mt-0.5 truncate">ICMS / IPI / PIS / COFINS</p>
@@ -1540,6 +1566,9 @@ export function NFeModule() {
                         <TableHead className="text-right">IPI (%)</TableHead>
                         <TableHead className="text-right">PIS (%)</TableHead>
                         <TableHead className="text-right">COFINS (%)</TableHead>
+                        <TableHead>CST IBS/CBS</TableHead>
+                        <TableHead className="text-right">IBS (%)</TableHead>
+                        <TableHead className="text-right">CBS (%)</TableHead>
                         <TableHead className="text-center">Status</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1562,6 +1591,12 @@ export function NFeModule() {
                             <TableCell className="text-right font-medium text-xs text-purple-700">{rule.aliqIpi}%</TableCell>
                             <TableCell className="text-right font-medium text-xs text-amber-700">{rule.aliqPis}%</TableCell>
                             <TableCell className="text-right font-medium text-xs text-emerald-700">{rule.aliqCofins}%</TableCell>
+                            <TableCell className="text-xs text-zinc-600">
+                              {rule.cstIbsCbs ? <span className="font-mono font-bold">{rule.cstIbsCbs}</span> : '—'}
+                              {rule.cClassTrib && <span className="block text-[10px] text-zinc-400 font-mono">{rule.cClassTrib}</span>}
+                            </TableCell>
+                            <TableCell className="text-right font-medium text-xs text-teal-700">{Number(rule.aliqIbsUf || 0) + Number(rule.aliqIbsMun || 0)}%</TableCell>
+                            <TableCell className="text-right font-medium text-xs text-cyan-700">{rule.aliqCbs}%</TableCell>
                             <TableCell className="text-center">
                               <Badge variant="outline" className={rule.active ? 'bg-emerald-50 text-emerald-700 border-emerald-300' : 'bg-zinc-100 text-zinc-600'}>
                                 {rule.active ? 'Ativa' : 'Inativa'}
@@ -1886,6 +1921,74 @@ export function NFeModule() {
                 />
               </div>
             </div>
+
+            <p className="text-xs font-semibold text-zinc-500 pt-1">Reforma Tributária — IBS/CBS/IS (NT 2025.002-RTC)</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">CST IBS/CBS (3 dígitos)</Label>
+                <Input
+                  value={newTaxRuleForm.cstIbsCbs}
+                  onChange={(e) => setNewTaxRuleForm(prev => ({ ...prev, cstIbsCbs: e.target.value.replace(/\D/g, '').slice(0, 3) }))}
+                  placeholder="000"
+                  className="h-9 text-sm font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">cClassTrib (6 dígitos)</Label>
+                <Input
+                  value={newTaxRuleForm.cClassTrib}
+                  onChange={(e) => setNewTaxRuleForm(prev => ({ ...prev, cClassTrib: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                  placeholder="000001"
+                  className="h-9 text-sm font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Alíquota IBS-UF (%)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={newTaxRuleForm.aliqIbsUf}
+                  onChange={(e) => setNewTaxRuleForm(prev => ({ ...prev, aliqIbsUf: parseFloat(e.target.value) || 0 }))}
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Alíquota IBS-Mun (%)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={newTaxRuleForm.aliqIbsMun}
+                  onChange={(e) => setNewTaxRuleForm(prev => ({ ...prev, aliqIbsMun: parseFloat(e.target.value) || 0 }))}
+                  className="h-9 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Alíquota CBS (%)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={newTaxRuleForm.aliqCbs}
+                  onChange={(e) => setNewTaxRuleForm(prev => ({ ...prev, aliqCbs: parseFloat(e.target.value) || 0 }))}
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Alíquota IS (%)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={newTaxRuleForm.aliqIs}
+                  onChange={(e) => setNewTaxRuleForm(prev => ({ ...prev, aliqIs: parseFloat(e.target.value) || 0 }))}
+                  className="h-9 text-sm"
+                />
+              </div>
+            </div>
           </div>
           <DialogFooter className="gap-2 pt-2">
             <Button variant="outline" onClick={() => setNewTaxRuleOpen(false)}>Cancelar</Button>
@@ -2183,6 +2286,42 @@ export function NFeModule() {
                       <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.valorCofins)}</p>
                     </div>
                   </div>
+
+                  {((selectedInvoice.valorIbs || 0) > 0 || (selectedInvoice.valorCbs || 0) > 0 || (selectedInvoice.valorIs || 0) > 0) && (
+                    <>
+                      <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Reforma Tributária (IBS/CBS/IS)</p>
+                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                        <div className="p-3 bg-teal-50 rounded-lg">
+                          <p className="text-xs text-zinc-500">Base IBS/CBS</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.baseIbsCbs || 0)}</p>
+                        </div>
+                        <div className="p-3 bg-teal-50 rounded-lg">
+                          <p className="text-xs text-zinc-500">IBS-UF</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.valorIbsUf || 0)}</p>
+                        </div>
+                        <div className="p-3 bg-teal-50 rounded-lg">
+                          <p className="text-xs text-zinc-500">IBS-Mun</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.valorIbsMun || 0)}</p>
+                        </div>
+                        <div className="p-3 bg-teal-50 rounded-lg">
+                          <p className="text-xs text-zinc-500">IBS Total</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.valorIbs || 0)}</p>
+                        </div>
+                        <div className="p-3 bg-cyan-50 rounded-lg">
+                          <p className="text-xs text-zinc-500">CBS</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.valorCbs || 0)}</p>
+                        </div>
+                        <div className="p-3 bg-amber-50 rounded-lg">
+                          <p className="text-xs text-zinc-500">Imposto Seletivo</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.valorIs || 0)}</p>
+                        </div>
+                        <div className="p-3 bg-emerald-50 rounded-lg col-span-2 md:col-span-3">
+                          <p className="text-xs text-zinc-500">Total com IBS/CBS/IS (vNFTot)</p>
+                          <p className="text-lg font-semibold">{formatCurrency(selectedInvoice.vNFTot || 0)}</p>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   {/* Total */}
                   <div className="p-4 bg-emerald-50 rounded-lg border border-emerald-200">

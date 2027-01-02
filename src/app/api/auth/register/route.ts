@@ -212,6 +212,8 @@ export async function POST(request: NextRequest) {
           name: result.office.name,
           cnpj: result.office.cnpj,
           email: result.office.email,
+          regimeTributario: result.office.regimeTributario,
+          ibsCbsForaDoDas: result.office.ibsCbsForaDoDas,
         },
       },
     }, { status: 201 });

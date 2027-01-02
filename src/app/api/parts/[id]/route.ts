@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { isValidCstIbsCbs, validarCClassTrib, normalizarCClassTrib } from '@/lib/fiscal/reforma-tributaria';
 
 // GET /api/parts/[id] - Get part by id with stock movements
 export async function GET(
@@ -78,6 +79,8 @@ export async function PUT(
       validity,
       cst,
       csosn,
+      cstIbsCbs,
+      cClassTrib,
       supplierId,
     } = body;
 
@@ -127,6 +130,21 @@ export async function PUT(
       }
     }
 
+    // Reforma Tributária: CST IBS/CBS (3 dígitos) e cClassTrib (6 dígitos,
+    // começando com o CST) quando informados
+    if (cstIbsCbs && !isValidCstIbsCbs(String(cstIbsCbs))) {
+      return NextResponse.json(
+        { success: false, error: 'CST IBS/CBS deve ter 3 dígitos numéricos' },
+        { status: 400 }
+      );
+    }
+    const cstIbsCbsParaValidar = cstIbsCbs !== undefined ? (cstIbsCbs || null) : existing.cstIbsCbs;
+    const cClassTribParaValidar = cClassTrib !== undefined ? cClassTrib : existing.cClassTrib;
+    const cClassTribError = validarCClassTrib(cClassTribParaValidar, cstIbsCbsParaValidar);
+    if (cClassTribError) {
+      return NextResponse.json({ success: false, error: cClassTribError }, { status: 400 });
+    }
+
     // NOTE: quantity should NOT be updated directly via this endpoint.
     // Use stock-movements API to adjust quantity.
     const updateData: Record<string, unknown> = {};
@@ -143,6 +161,8 @@ export async function PUT(
     if (validity !== undefined) updateData.validity = validity ? new Date(validity) : null;
     if (cst !== undefined) updateData.cst = cst || null;
     if (csosn !== undefined) updateData.csosn = csosn || null;
+    if (cstIbsCbs !== undefined) updateData.cstIbsCbs = cstIbsCbs || null;
+    if (cClassTrib !== undefined) updateData.cClassTrib = normalizarCClassTrib(cClassTrib);
     if (supplierId !== undefined) updateData.supplierId = supplierId || null;
 
     const updated = await db.part.update({
