@@ -6,7 +6,7 @@ import { db } from '@/lib/db';
 // GET devolve o resumo da OS; POST registra a aprovação do cliente.
 
 async function loadByToken(token: string) {
-  return db.serviceOrder.findUnique({
+  return db.serviceOrder.findFirst({
     where: { approvalToken: token },
     include: {
       client: { select: { name: true } },
@@ -72,7 +72,7 @@ export async function POST(
 ) {
   try {
     const { token } = await params;
-    const os = await db.serviceOrder.findUnique({
+    const os = await db.serviceOrder.findFirst({
       where: { approvalToken: token },
       select: { id: true, status: true, deleted: true, approvedAt: true },
     });
