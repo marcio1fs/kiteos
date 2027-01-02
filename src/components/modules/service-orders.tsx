@@ -54,7 +54,6 @@ import {
   RotateCcw,
   QrCode,
   Camera,
-  Trash2,
   Send,
   UserCheck,
   User,
