@@ -153,13 +153,13 @@ export function AdminSubscriptionsModule() {
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [selectedSubscriber, setSelectedSubscriber] = useState<SubscriberData | null>(null)
 
-  if (user?.role !== 'ADMIN' && user?.role !== 'OWNER') {
+  if (!user?.isPlatformOwner) {
     return (
       <div className="p-12 text-center text-zinc-500">
         <Shield className="w-12 h-12 mx-auto text-red-500 mb-3" />
         <h2 className="text-lg font-bold text-zinc-800">Acesso Restrito</h2>
         <p className="text-sm text-zinc-600 mt-1">
-          Apenas administradores ou proprietários do sistema têm acesso a esta área.
+          Apenas o dono do sistema tem acesso a esta área.
         </p>
       </div>
     )

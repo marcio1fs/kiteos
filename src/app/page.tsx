@@ -84,7 +84,7 @@ export default function Home() {
       case 'subscriptions':
         return <SubscriptionsModule />
       case 'admin-subscriptions':
-        return (user?.role === 'ADMIN' || user?.role === 'OWNER') ? <AdminSubscriptionsModule /> : <DashboardModule />
+        return user?.isPlatformOwner ? <AdminSubscriptionsModule /> : <DashboardModule />
       case 'platform-settings':
         return user?.isPlatformOwner ? <PlatformSettingsModule /> : <DashboardModule />
       case 'notifications':
