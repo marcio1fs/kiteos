@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { requirePlatformOwner } from '@/lib/auth';
+import { requirePlatformOwner, auditLog } from '@/lib/auth';
+import {
+  ACAO_ADMIN_SUBSCRIPTION,
+  aplicarAcaoAdmin,
+  normalizarDiasTrial,
+  type AdminSubscriptionAction,
+} from '@/lib/subscriptions/admin-actions';
 import { logger } from '@/lib/logger';
 
 // Plan definitions
@@ -169,6 +175,113 @@ export async function GET(request: NextRequest) {
     logger.error('Error listing admin subscriptions:', { error: error instanceof Error ? error.message : String(error) });
     return NextResponse.json(
       { success: false, error: 'Erro ao listar assinaturas' },
+      { status: 500 }
+    );
+  }
+}
+
+// PUT /api/admin/subscriptions - Ações do dono sobre uma assinatura:
+// { id, acao: 'ESTENDER_TRIAL' | 'ATIVAR' | 'DESATIVAR', dias?: number }
+// - ESTENDER_TRIAL: empurra trialEndDate (+dias) e volta para TRIAL
+//   (o cliente que testou e gostou continua no teste sem virar FREE);
+// - ATIVAR: status ATIVA com ciclo novo de 30 dias (manual/cortesia do dono);
+// - DESATIVAR: status CANCELADA (a oficina volta ao FREE no próximo check).
+export async function PUT(request: NextRequest) {
+  try {
+    const auth = await requirePlatformOwner(request);
+    if (!auth.payload) {
+      return NextResponse.json(
+        { success: false, error: auth.error.message },
+        { status: auth.error.status }
+      );
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const { id, acao, dias } = body as {
+      id?: string;
+      acao?: AdminSubscriptionAction;
+      dias?: number;
+    };
+
+    if (!id || !acao || !ACAO_ADMIN_SUBSCRIPTION.includes(acao)) {
+      return NextResponse.json(
+        { success: false, error: "id e acao ('ESTENDER_TRIAL', 'ATIVAR' ou 'DESATIVAR') são obrigatórios" },
+        { status: 400 }
+      );
+    }
+
+    const subscription = await db.subscription.findFirst({
+      where: { id, deleted: false },
+    });
+    if (!subscription) {
+      return NextResponse.json({ success: false, error: 'Assinatura não encontrada' }, { status: 404 });
+    }
+
+    const agora = new Date();
+    const update = aplicarAcaoAdmin(
+      { acao, dias: normalizarDiasTrial(dias), agora },
+      {
+        status: subscription.status,
+        trialEndDate: subscription.trialEndDate,
+        endDate: subscription.endDate,
+        currentPeriodStart: subscription.currentPeriodStart,
+        currentPeriodEnd: subscription.currentPeriodEnd,
+      },
+    );
+
+    // Ativação manual: preço volta ao preço de tabela do plano vigente
+    const data: Record<string, unknown> = { ...update };
+    if (acao === 'ATIVAR' && PLANS[subscription.plan]) {
+      data.monthlyPrice = PLANS[subscription.plan].price;
+    }
+
+    const updated = await db.subscription.update({
+      where: { id: subscription.id },
+      data,
+    });
+
+    await auditLog({
+      action: 'UPDATE',
+      entity: 'Subscription',
+      entityId: subscription.id,
+      details: JSON.stringify({
+        acao,
+        dias: acao === 'ESTENDER_TRIAL' ? normalizarDiasTrial(dias) : undefined,
+        statusAnterior: subscription.status,
+        statusNovo: updated.status,
+        plano: updated.plan,
+        officeId: subscription.officeId,
+      }),
+      userId: auth.payload.userId,
+      officeId: subscription.officeId,
+    });
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        id: updated.id,
+        plan: updated.plan,
+        status: updated.status,
+        trialEndDate: updated.trialEndDate,
+        startDate: updated.startDate,
+        endDate: updated.endDate,
+        currentPeriodStart: updated.currentPeriodStart,
+        currentPeriodEnd: updated.currentPeriodEnd,
+        monthlyPrice: Number(updated.monthlyPrice),
+      },
+      message:
+        acao === 'ESTENDER_TRIAL'
+          ? `Teste estendido até ${updated.trialEndDate ? updated.trialEndDate.toLocaleDateString('pt-BR') : '—'}`
+          : acao === 'ATIVAR'
+            ? 'Assinatura ativada'
+            : 'Assinatura desativada (oficina volta ao FREE)',
+    });
+  } catch (error) {
+    logger.error('Error applying admin subscription action:', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return NextResponse.json(
+      { success: false, error: 'Erro ao executar ação na assinatura' },
       { status: 500 }
     );
   }
