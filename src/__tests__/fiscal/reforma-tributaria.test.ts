@@ -3,6 +3,8 @@
  * - Validadores de CST IBS/CBS e cClassTrib
  * - Alíquotas de referência por competência (transição 2026–2027)
  * - Cálculo IBS/CBS "por fora" (regime normal × Simples dentro/fora do DAS)
+ * - Fase 1: parâmetros por competência, motor completo de tributos do item
+ *   e regras do SPED (COD_VER 020/021 e VL_DOC)
  * - Leitura do grupo IBSCBS/IBSCBSTot no parser de XML de NF-e (NT 2025.002-RTC)
  */
 
@@ -12,6 +14,10 @@ import {
   validarCClassTrib,
   aliquotasReferencia,
   calcularIbsCbsItem,
+  calcularTributosItem,
+  parametrosPorCompetencia,
+  codVerEfdPorCompetencia,
+  valorDocumentoEfd,
   isRegimeTributario,
   regimeTributarioCrt,
 } from '@/lib/fiscal/reforma-tributaria'
@@ -238,5 +244,196 @@ describe('parseNFeXml — grupo IBSCBS (NT 2025.002-RTC)', () => {
     expect(parsed.totals.vIBS).toBe(0)
     expect(parsed.totals.vCBS).toBe(0)
     expect(parsed.totals.vNFTot).toBe(1010)
+  })
+})
+
+// ==================== Fase 1: parâmetros por competência ====================
+
+describe('parametrosPorCompetencia', () => {
+  it('2026: PIS/COFINS ativos, IPI normal e ICMS integral', () => {
+    const p = parametrosPorCompetencia('2026-06-15')
+    expect(p.pisCofinsAtivos).toBe(true)
+    expect(p.ipiZerado).toBe(false)
+    expect(p.fatorIcms).toBe(1)
+    expect(p.fatorIss).toBe(1)
+  })
+
+  it('jan–fev/2027 ainda é teste; mar/2027 extingue PIS/COFINS e zera o IPI', () => {
+    expect(parametrosPorCompetencia('2027-02-28').pisCofinsAtivos).toBe(true)
+    const mar = parametrosPorCompetencia('2027-03-01')
+    expect(mar.pisCofinsAtivos).toBe(false)
+    expect(mar.ipiZerado).toBe(true)
+    expect(mar.fatorIcms).toBe(1)
+  })
+
+  it('2029–2032 reduz ICMS/ISS (90/80/70/60%) e 2033 zera', () => {
+    expect(parametrosPorCompetencia('2029-05-01').fatorIcms).toBe(0.9)
+    expect(parametrosPorCompetencia('2030-05-01').fatorIcms).toBe(0.8)
+    expect(parametrosPorCompetencia('2031-05-01').fatorIss).toBe(0.7)
+    expect(parametrosPorCompetencia('2032-05-01').fatorIcms).toBe(0.6)
+    expect(parametrosPorCompetencia('2033-05-01').fatorIcms).toBe(0)
+    expect(parametrosPorCompetencia('2033-05-01').fatorIss).toBe(0)
+  })
+})
+
+// ==================== Fase 1: motor completo do item ====================
+
+describe('calcularTributosItem', () => {
+  it('2026: convive tributos antigos com IBS/CBS de teste', () => {
+    const calc = calcularTributosItem({
+      tipo: 'PRODUTO',
+      valor: 1000,
+      competencia: '2026-06-15',
+      regimeTributario: 'REGIME_NORMAL',
+      aliqIcms: 18,
+      aliqIpi: 5,
+      aliqPis: 1.65,
+      aliqCofins: 7.6,
+    })
+    expect(calc.icms).toBe(180)
+    expect(calc.ipi).toBe(50)
+    expect(calc.pis).toBe(16.5)
+    expect(calc.cofins).toBe(76)
+    expect(calc.cbs).toBe(9) // teste 0,9%
+    expect(calc.ibsUf).toBe(1) // teste 0,1%
+    expect(calc.ibsMun).toBe(0)
+    expect(calc.totalPorDentro).toBe(322.5)
+    expect(calc.totalIbsCbsIs).toBe(10)
+  })
+
+  it('a partir de mar/2027: PIS/COFINS/IPI zerados; CBS 10,4% por fora', () => {
+    const calc = calcularTributosItem({
+      tipo: 'PRODUTO',
+      valor: 1000,
+      competencia: '2027-04-10',
+      regimeTributario: 'REGIME_NORMAL',
+      aliqIcms: 18,
+      aliqIpi: 5,
+      aliqPis: 1.65,
+      aliqCofins: 7.6,
+    })
+    expect(calc.icms).toBe(180)
+    expect(calc.ipi).toBe(0)
+    expect(calc.pis).toBe(0)
+    expect(calc.cofins).toBe(0)
+    expect(calc.cbs).toBe(104)
+    expect(calc.ibs).toBe(1)
+    expect(calc.totalPorDentro).toBe(180)
+    expect(calc.totalIbsCbsIs).toBe(105)
+  })
+
+  it('serviço em 2027: ISSQN por dentro + IBS/CBS por fora', () => {
+    const calc = calcularTributosItem({
+      tipo: 'SERVICO',
+      valor: 1000,
+      competencia: '2027-04-10',
+      regimeTributario: 'REGIME_NORMAL',
+      aliqIssqn: 5,
+      aliqPis: 1.65,
+      aliqCofins: 7.6,
+    })
+    expect(calc.issqn).toBe(50)
+    expect(calc.icms).toBe(0)
+    expect(calc.pis).toBe(0)
+    expect(calc.cofins).toBe(0)
+    expect(calc.cbs).toBe(104)
+    expect(calc.totalPorDentro).toBe(50)
+  })
+
+  it('ZFM mantém o IPI após a reforma', () => {
+    const calc = calcularTributosItem({
+      tipo: 'PRODUTO',
+      valor: 1000,
+      competencia: '2027-04-10',
+      regimeTributario: 'REGIME_NORMAL',
+      zonaFrancaManaus: true,
+      aliqIpi: 5,
+    })
+    expect(calc.ipi).toBe(50)
+  })
+
+  it('Simples dentro do DAS: IBS/CBS zerados na nota (dentroDoDas)', () => {
+    const calc = calcularTributosItem({
+      tipo: 'PRODUTO',
+      valor: 1000,
+      competencia: '2027-04-10',
+      regimeTributario: 'SIMPLES_NACIONAL',
+      ibsCbsForaDoDas: false,
+    })
+    expect(calc.dentroDoDas).toBe(true)
+    expect(calc.cbs).toBe(0)
+    expect(calc.ibs).toBe(0)
+    expect(calc.totalIbsCbsIs).toBe(0)
+  })
+
+  it('2030: alíquota de ICMS reduzida pelo fator da transição (80% de 18% = 14,4%)', () => {
+    const calc = calcularTributosItem({
+      tipo: 'PRODUTO',
+      valor: 1000,
+      competencia: '2030-05-01',
+      regimeTributario: 'REGIME_NORMAL',
+      aliqIcms: 18,
+    })
+    expect(calc.aliquotasAplicadas.icms).toBeCloseTo(14.4, 10)
+    expect(calc.icms).toBe(144)
+  })
+
+  it('IS entra pelo total por fora quando há alíquota', () => {
+    const calc = calcularTributosItem({
+      tipo: 'PRODUTO',
+      valor: 1000,
+      competencia: '2027-04-10',
+      regimeTributario: 'REGIME_NORMAL',
+      aliqIs: 8,
+    })
+    expect(calc.is).toBe(80)
+    expect(calc.totalIbsCbsIs).toBe(104 + 1 + 80)
+  })
+})
+
+// ==================== Fase 1: SPED (leiautes 020/021) ====================
+
+describe('codVerEfdPorCompetencia', () => {
+  it('mapeia o COD_VER pela competência', () => {
+    expect(codVerEfdPorCompetencia('2024-06-01')).toBe('018')
+    expect(codVerEfdPorCompetencia('2025-06-01')).toBe('019')
+    expect(codVerEfdPorCompetencia('2026-06-01')).toBe('020')
+    expect(codVerEfdPorCompetencia('2027-01-01')).toBe('021')
+    expect(codVerEfdPorCompetencia('2028-12-01')).toBe('021')
+  })
+})
+
+describe('valorDocumentoEfd (VL_DOC)', () => {
+  it('2026: VL_DOC sem IBS/CBS (leiaute 020)', () => {
+    const vl = valorDocumentoEfd({
+      competencia: '2026-08-10',
+      valorDocumento: 1000,
+      valorIbs: 1,
+      valorCbs: 9,
+      valorIs: 0,
+    })
+    expect(vl).toBe(1000)
+  })
+
+  it('2027+: VL_DOC inclui IBS/CBS/IS', () => {
+    const vl = valorDocumentoEfd({
+      competencia: '2027-04-10',
+      valorDocumento: 1000,
+      valorIbs: 1,
+      valorCbs: 104,
+      valorIs: 5,
+    })
+    expect(vl).toBe(1110)
+  })
+
+  it('2027+: usa o vNFTot do documento quando presente', () => {
+    const vl = valorDocumentoEfd({
+      competencia: '2027-04-10',
+      valorDocumento: 1000,
+      vNFTot: 1109.5,
+      valorIbs: 1,
+      valorCbs: 104,
+    })
+    expect(vl).toBe(1109.5)
   })
 })

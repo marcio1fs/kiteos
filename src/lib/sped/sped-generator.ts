@@ -14,6 +14,7 @@
 
 import { db } from '@/lib/db'
 import { Decimal } from '@prisma/client/runtime/library'
+import { codVerEfdPorCompetencia, valorDocumentoEfd } from '@/lib/fiscal/reforma-tributaria'
 
 // ============================================
 // Types
@@ -22,7 +23,7 @@ import { Decimal } from '@prisma/client/runtime/library'
 export interface SpedGeneratorConfig {
   officeId: string
   competencia: string // AAAAMM
-  versao?: string // Default "019"
+  versao?: string // Default: leiaute por competência (019/2025, 020/2026, 021/2027+)
   dataInicio?: Date
   dataFim?: Date
 }
@@ -86,6 +87,10 @@ function formatDate(date: Date | null | undefined): string {
 /**
  * Remove non-digit characters from CNPJ/CPF
  */
+function onlyAlphanumeric(value: string | null | undefined): string {
+  return (value || '').replace(/[^0-9A-Za-z]/g, '')
+}
+
 function onlyDigits(value: string | null | undefined): string {
   if (!value) return ''
   return value.replace(/\D/g, '')
@@ -120,7 +125,9 @@ function parseCompetencia(competencia: string): { dataInicio: Date; dataFim: Dat
  */
 function getCodVer(versao: string): string {
   const versionMap: Record<string, string> = {
-    '019': '019', // Layout 19 (vigente a partir de 2024)
+    '021': '021', // Layout 21 (vigente a partir de 2027 — NT 2026.001, CNPJ alfanumérico)
+    '020': '020', // Layout 20 (vigente em 2026 — NT 2025.001, Reforma Tributária)
+    '019': '019', // Layout 19 (vigente em 2025)
     '018': '018', // Layout 18 (vigente a partir de 2023)
     '017': '017', // Layout 17 (vigente a partir de 2022)
     '016': '016',
@@ -192,11 +199,14 @@ async function generateBloco0(
   }
 
   // |0000| - Abertura do arquivo e identificação da entidade
-  const codVer = getCodVer(config.versao || '019')
+  // COD_VER por competência quando a versão não é informada explicitamente:
+  // 019 (2025), 020 (2026), 021 (2027+) — Reforma Tributária (LC 214/2025)
+  const codVer = getCodVer(config.versao || codVerEfdPorCompetencia(dataInicio))
   const codFin = getCodFin()
   const dtIni = formatDate(dataInicio)
   const dtFin = formatDate(dataFim)
-  const cnpj = onlyDigits(office.cnpj)
+  // Leiaute 021 aceita CNPJ alfanumérico; nos demais, apenas dígitos
+  const cnpj = codVer === '021' ? onlyAlphanumeric(office.cnpj) : onlyDigits(office.cnpj)
   const nome = office.name
   const uf = office.state || ''
   const ie = '' // Will need to be stored in office model; using empty
@@ -482,7 +492,15 @@ async function generateBlocoC(
       const numDoc = inv.numero
       const dtDoc = formatDate(inv.dataEmissao)
       const dtES = inv.dataEntrada ? formatDate(inv.dataEntrada) : formatDate(inv.dataEmissao)
-      const vlDoc = formatNumber(inv.totalNf)
+      // VL_DOC (C100): a partir de 2027 inclui IBS/CBS/IS; em 2026 permanece o vNF (leiaute 020)
+      const vlDoc = formatNumber(valorDocumentoEfd({
+        competencia: dataInicio,
+        valorDocumento: Number(inv.totalNf),
+        vNFTot: Number(inv.vNFTot),
+        valorIbs: Number(inv.valorIbs),
+        valorCbs: Number(inv.valorCbs),
+        valorIs: Number(inv.valorIs),
+      }))
       const indPgto = '' // Indicador de pagamento
       const vlDesc = formatNumber(inv.desconto)
       const vlAbatNT = '' // Abatimento não tributado
@@ -606,7 +624,14 @@ async function generateBlocoC(
       const numDoc = cinv.number
       const dtDoc = formatDate(cinv.dataEmissao)
       const dtES = formatDate(cinv.dataEmissao)
-      const vlDoc = formatNumber(cinv.totalAmount)
+      // VL_DOC (C100 saída): mesma regra do leiaute 020/021
+      const vlDoc = formatNumber(valorDocumentoEfd({
+        competencia: dataInicio,
+        valorDocumento: Number(cinv.totalAmount),
+        valorIbs: Number(cinv.valorIbs),
+        valorCbs: Number(cinv.valorCbs),
+        valorIs: Number(cinv.valorIs),
+      }))
       const indPgto = ''
       const vlDesc = formatNumber(cinv.desconto)
       const vlAbatNT = ''
@@ -720,6 +745,9 @@ async function generateBlocoC(
     }
 
     // |C190| - Resumo de operações por CFOP
+    // Nota (leiautes 020/021): IBS/CBS/IS ficam fora do valor da operação
+    // (VL_OPR) — os valores abaixo vêm de item.valorTotal, que já exclui os
+    // novos tributos; eles só entram no VL_DOC do C100 a partir de 2027.
     // Group by CFOP
     const cfopMap = new Map<string, CfopResumo>()
     for (const r of cfopResumos) {
@@ -821,7 +849,13 @@ async function generateBlocoD(
       const numDoc = nfse.numero
       const dtDoc = formatDate(nfse.dataEmissao)
       const dtAP = formatDate(nfse.dataEmissao)
-      const vlDoc = formatNumber(nfse.valorTotal)
+      // VL_DOC (D100): mesma regra do leiaute 020/021 (IBS/CBS entram a partir de 2027)
+      const vlDoc = formatNumber(valorDocumentoEfd({
+        competencia: dataInicio,
+        valorDocumento: Number(nfse.valorTotal),
+        valorIbs: Number(nfse.valorIbs),
+        valorCbs: Number(nfse.valorCbs),
+      }))
       const vlDesc = ''
       const vlServ = formatNumber(nfse.valorServicos)
       const vlServNT = formatNumber(nfse.valorDeducoes)
