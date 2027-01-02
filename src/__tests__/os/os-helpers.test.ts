@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { diasEntre, osAtrasada, diasAtraso, diasParada, rotuloPrazo } from '@/lib/os/os-helpers'
+import { diasEntre, osAtrasada, diasAtraso, diasParada, rotuloPrazo, parsePhotos, calcularTroco, vencimentoParcela, MAX_FOTOS_OS } from '@/lib/os/os-helpers'
 
 const AGORA = new Date(2027, 0, 15, 12, 0, 0) // 15/01/2027 meio-dia
 
@@ -50,5 +50,38 @@ describe('rotuloPrazo', () => {
   it('sem prazo ou encerrada: sem rótulo', () => {
     expect(rotuloPrazo({ status: 'ABERTA', predictedDeliveryAt: null }, AGORA)).toBe('')
     expect(rotuloPrazo({ status: 'PAGA', predictedDeliveryAt: new Date(2027, 0, 20, 12) }, AGORA)).toBe('')
+  })
+})
+
+describe('parsePhotos', () => {
+  it('converte JSON e filtra apenas data URLs de imagem', () => {
+    const fotos = parsePhotos(JSON.stringify(['data:image/jpeg;base64,AAA', 'texto', 42, 'data:image/png;base64,BBB']))
+    expect(fotos).toHaveLength(2)
+    expect(fotos[0]).toContain('data:image/jpeg')
+  })
+
+  it('aceita array direto e trata lixo como vazio', () => {
+    expect(parsePhotos(['data:image/jpeg;base64,AAA'])).toHaveLength(1)
+    expect(parsePhotos('não é json')).toEqual([])
+    expect(parsePhotos(null)).toEqual([])
+    expect(parsePhotos(undefined)).toEqual([])
+    expect(MAX_FOTOS_OS).toBe(8)
+  })
+})
+
+describe('calcularTroco', () => {
+  it('recebido maior: troco positivo; menor: negativo (falta)', () => {
+    expect(calcularTroco(150, 200)).toBe(50)
+    expect(calcularTroco(150, 150)).toBe(0)
+    expect(calcularTroco(150, 100)).toBe(-50)
+    expect(calcularTroco(99.9, 100)).toBe(0.1)
+  })
+})
+
+describe('vencimentoParcela', () => {
+  it('1ª parcela hoje; seguintes a cada 30 dias', () => {
+    const base = new Date(2027, 0, 15, 12)
+    expect(vencimentoParcela(base, 0).getTime()).toBe(base.getTime())
+    expect(vencimentoParcela(base, 2).getTime() - base.getTime()).toBe(60 * 24 * 60 * 60 * 1000)
   })
 })

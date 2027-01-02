@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { Prisma } from '@prisma/client';
 import { requireAuth } from '@/lib/auth';
 import { generateNextNumber } from '@/lib/numbering';
+import { parsePhotos } from '@/lib/os/os-helpers';
 
 // GET /api/service-orders - List service orders
 export async function GET(request: NextRequest) {
@@ -44,9 +45,25 @@ export async function GET(request: NextRequest) {
       ];
     }
 
+    // Filtros rápidos de prazo/operação
+    const filtroRapido = searchParams.get('filter');
+    const andConds: Prisma.ServiceOrderWhereInput[] = [];
+    if (filtroRapido === 'atrasadas') {
+      andConds.push({
+        status: { in: ['ABERTA', 'EM_EXECUCAO'] },
+        predictedDeliveryAt: { lt: new Date() },
+      });
+    } else if (filtroRapido === 'paradas') {
+      andConds.push({
+        status: { in: ['ABERTA', 'EM_EXECUCAO'] },
+        updatedAt: { lt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) },
+      });
+    }
+    if (andConds.length > 0) where.AND = andConds;
+
     // Estatísticas por status (cards do topo da lista)
     if (searchParams.get('stats') === '1') {
-      const [grouped, atrasadasCount] = await Promise.all([
+      const [grouped, atrasadasCount, mechanicGroups] = await Promise.all([
         db.serviceOrder.groupBy({
           by: ['status'],
           where: { officeId, deleted: false },
@@ -61,11 +78,42 @@ export async function GET(request: NextRequest) {
             predictedDeliveryAt: { lt: new Date() },
           },
         }),
+        // Produtividade por mecânico (serviços executados, sem OS canceladas)
+        db.serviceOrderItem.groupBy({
+          by: ['mechanicId'],
+          where: {
+            officeId,
+            deleted: false,
+            type: 'SERVICO',
+            mechanicId: { not: null },
+            serviceOrder: { deleted: false, status: { not: 'CANCELADA' } },
+          },
+          _count: { _all: true },
+          _sum: { totalPrice: true, commissionValue: true },
+        }),
       ]);
+
+      const mechIds = mechanicGroups.map((g) => g.mechanicId).filter((x): x is string => !!x);
+      const mechanics = mechIds.length > 0
+        ? await db.mechanic.findMany({ where: { id: { in: mechIds } }, select: { id: true, name: true } })
+        : [];
+      const mechName = new Map(mechanics.map((m) => [m.id, m.name]));
+      const byMechanic = mechanicGroups
+        .map((g) => ({
+          mechanicId: g.mechanicId,
+          name: mechName.get(g.mechanicId || '') || 'Mecânico',
+          services: g._count._all,
+          totalServices: Number(g._sum.totalPrice || 0),
+          totalCommission: Number(g._sum.commissionValue || 0),
+        }))
+        .sort((a, b) => b.totalServices - a.totalServices)
+        .slice(0, 5);
+
       return NextResponse.json({
         success: true,
         data: {
           atrasadas: atrasadasCount,
+          byMechanic,
           byStatus: grouped.map((g) => ({
             status: g.status,
             total: g._count._all,
@@ -109,9 +157,15 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
+    // Fotos só no detalhe (payload da lista ficaria pesado) — expõe apenas a contagem
+    const data = serviceOrders.map((o) => {
+      const { photos, ...rest } = o;
+      return { ...rest, photoCount: parsePhotos(photos).length };
+    });
+
     return NextResponse.json({
       success: true,
-      data: serviceOrders,
+      data,
       pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
     });
   } catch (error) {

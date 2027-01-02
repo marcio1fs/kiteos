@@ -117,20 +117,32 @@ function buildOSMessage(
     totalAmount: number;
     paymentMethod?: string | null;
     paidAt?: string | null;
+    predictedDeliveryAt?: string | null;
     createdAt: string;
     client: { name: string; phone?: string | null };
     vehicle: { plate: string; brand?: string | null; model?: string | null; year?: number | null; color?: string | null };
     items: { type: string; description: string; quantity: number; unitPrice: number; totalPrice: number }[];
   },
   office: { name: string; phone?: string | null },
-  mode: 'estimate' | 'receipt'
+  mode: 'estimate' | 'receipt' | 'delay' | 'approval',
+  approvalUrl?: string
 ): string {
   const isPaid = os.status === 'PAGA';
-  const title = mode === 'estimate'
+  const title = mode === 'delay'
+    ? 'ATUALIZAÇÃO DA OS'
+    : mode === 'estimate' || mode === 'approval'
     ? 'ORÇAMENTO'
     : isPaid
     ? 'RECIBO DE PAGAMENTO'
     : 'ORDEM DE SERVIÇO';
+
+  // Aviso de atraso: mensagem curta e pessoal, sem o detalhamento do orçamento
+  if (mode === 'delay') {
+    const firstName = (os.client.name || '').trim().split(/\s+/)[0] || 'cliente';
+    const vehicleDesc = [os.vehicle?.brand, os.vehicle?.model].filter(Boolean).join(' ') || 'seu veículo';
+    const prazo = os.predictedDeliveryAt ? formatDate(os.predictedDeliveryAt) : 'os próximos dias';
+    return `*${office.name}*\n━━━━━━━━━━━━━━━━━━━━\n⏰ *ATUALIZAÇÃO DA OS ${os.number}*\n\nOlá, ${firstName}! Passando para atualizar sobre o ${vehicleDesc} (placa ${os.vehicle?.plate || '—'}): a previsão de entrega era ${prazo} e estamos trabalhando para concluir o quanto antes. Pedimos desculpas pelo atraso — avisaremos assim que estiver pronto. Qualquer dúvida, é só responder aqui! 🙏`;
+  }
 
   const serviceItems = os.items.filter(i => i.type === 'SERVICO');
   const partItems = os.items.filter(i => i.type === 'PECA');
@@ -200,6 +212,10 @@ function buildOSMessage(
     msg += `\n✅ *PAGO* via ${methodLabel}`;
     if (os.paidAt) msg += ` em ${formatDate(os.paidAt)}`;
     msg += '\n';
+  }
+
+  if (mode === 'approval' && approvalUrl) {
+    msg += `\n✅ *APROVE O ORÇAMENTO*\nPara aprovar este orçamento, acesse:\n${approvalUrl}\n`;
   }
 
   msg += `\n━━━━━━━━━━━━━━━━━━━━\n`;
@@ -315,7 +331,7 @@ async function sendWhatsAppMessage(
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { officeId, serviceOrderId, mode, customPhone } = body;
+    const { officeId, serviceOrderId, mode, customPhone, approvalUrl } = body;
 
     if (!officeId || !serviceOrderId) {
       return NextResponse.json(
@@ -324,7 +340,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const sendMode: 'estimate' | 'receipt' = mode === 'receipt' ? 'receipt' : 'estimate';
+    const validModes = ['estimate', 'receipt', 'delay', 'approval'];
+    const sendMode = (validModes.includes(mode) ? mode : 'estimate') as 'estimate' | 'receipt' | 'delay' | 'approval';
+    const safeApprovalUrl = typeof approvalUrl === 'string' && approvalUrl.includes('/aprovar/')
+      ? approvalUrl
+      : undefined;
 
     const auth = await requireAuth(request, officeId);
     if (!auth.payload) {
@@ -433,6 +453,7 @@ export async function POST(request: NextRequest) {
         totalAmount: Number(os.totalAmount),
         paymentMethod: os.paymentMethod,
         paidAt: os.paidAt?.toISOString(),
+        predictedDeliveryAt: os.predictedDeliveryAt?.toISOString() || null,
         createdAt: os.createdAt.toISOString(),
         client: { name: os.client.name, phone: os.client.phone },
         vehicle: os.vehicle,
@@ -444,7 +465,8 @@ export async function POST(request: NextRequest) {
         })),
       },
       { name: office.name, phone: office.phone },
-      sendMode
+      sendMode,
+      safeApprovalUrl
     );
 
     // Send via WhatsApp API
@@ -460,8 +482,8 @@ export async function POST(request: NextRequest) {
     const notification = await db.notification.create({
       data: {
         type: 'WHATSAPP',
-        template: sendMode === 'estimate' ? 'OS_ESTIMATE' : 'OS_RECEIPT',
-        title: sendMode === 'estimate' ? `Orçamento OS ${os.number}` : `Recibo OS ${os.number}`,
+        template: sendMode === 'estimate' || sendMode === 'approval' ? 'OS_ESTIMATE' : sendMode === 'delay' ? 'OS_DELAY' : 'OS_RECEIPT',
+        title: sendMode === 'estimate' || sendMode === 'approval' ? `Orçamento OS ${os.number}` : sendMode === 'delay' ? `Atraso OS ${os.number}` : `Recibo OS ${os.number}`,
         message: message.substring(0, 500),
         recipient: formattedPhone,
         status: sendResult.success ? 'ENVIADA' : 'FALHOU',

@@ -62,3 +62,32 @@ export function rotuloPrazo(os: OsPrazoInput, agora: Date = new Date()): string 
   }
   return d <= 0 ? 'entrega hoje' : d === 1 ? 'entrega amanhã' : `entrega em ${d}d`;
 }
+
+/** Limites das fotos da OS (data URLs comprimidas no cliente). */
+export const MAX_FOTOS_OS = 8;
+export const MAX_FOTO_CHARS = 600_000;
+
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+/** Converte o campo `photos` (JSON) em lista de data URLs válidas. */
+export function parsePhotos(v: string | string[] | null | undefined): string[] {
+  if (!v) return [];
+  let arr: unknown = v;
+  if (typeof v === 'string') {
+    try { arr = JSON.parse(v); } catch { return []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr.filter((x): x is string => typeof x === 'string' && x.startsWith('data:image/'));
+}
+
+/** Troco em dinheiro: recebido - devido (negativo = falta receber). */
+export function calcularTroco(valorDevido: number, valorRecebido: number): number {
+  return round2((Number(valorRecebido) || 0) - (Number(valorDevido) || 0));
+}
+
+/** Vencimento da parcela `idx` (0-based): hoje + idx*30 dias, como no PDV. */
+export function vencimentoParcela(base: Date, idx: number): Date {
+  return new Date(base.getTime() + Math.max(0, idx) * 30 * 24 * 60 * 60 * 1000);
+}

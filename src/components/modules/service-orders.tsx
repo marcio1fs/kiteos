@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuthStore, apiFetch } from '@/lib/store'
 import { toast } from 'sonner'
-import { diasParada, diasAtraso, osAtrasada, rotuloPrazo } from '@/lib/os/os-helpers'
+import { diasParada, diasAtraso, osAtrasada, rotuloPrazo, parsePhotos, calcularTroco, MAX_FOTOS_OS } from '@/lib/os/os-helpers'
+import { calcularParcelas } from '@/lib/pdv/pdv-helpers'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -52,6 +53,10 @@ import {
   Copy,
   RotateCcw,
   QrCode,
+  Camera,
+  Trash2,
+  Send,
+  UserCheck,
   User,
   DollarSign,
   AlertTriangle,
@@ -126,6 +131,12 @@ interface ServiceOrder {
   totalAmount: number
   paymentMethod?: string | null
   paidAt?: string | null
+  installments?: number
+  amountReceived?: number | null
+  photos?: string | null
+  photoCount?: number
+  approvedAt?: string | null
+  approvedBy?: string | null
   clientId: string
   vehicleId: string
   client?: { id: string; name: string; phone?: string | null; email?: string | null } | null
@@ -1377,14 +1388,30 @@ function PaymentDialog({
   onConfirm,
   loading,
   onPix,
+  netAmount,
 }: {
   open: boolean
   onClose: () => void
-  onConfirm: (method: string) => Promise<void>
+  onConfirm: (method: string, opts?: { installments?: number; receivedAmount?: number }) => Promise<void>
   loading: boolean
   onPix?: () => void
+  netAmount: number
 }) {
   const [method, setMethod] = useState('')
+  const [installments, setInstallments] = useState(1)
+  const [received, setReceived] = useState('')
+
+  useEffect(() => {
+    if (open) {
+      setMethod('')
+      setInstallments(1)
+      setReceived('')
+    }
+  }, [open])
+
+  const recebidoNum = parseFloat(received.replace(',', '.')) || 0
+  const troco = method === 'DINHEIRO' && recebidoNum > 0 ? calcularTroco(netAmount, recebidoNum) : null
+  const faltando = troco !== null && troco < 0
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
@@ -1393,6 +1420,10 @@ function PaymentDialog({
           <DialogTitle className="text-lg font-semibold text-zinc-900">Registrar Pagamento</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2">
+          <div className="text-center">
+            <p className="text-xs text-zinc-500">Valor a receber</p>
+            <p className="text-2xl font-extrabold text-zinc-900">{formatCurrency(netAmount)}</p>
+          </div>
           <div className="space-y-2">
             <Label className="text-sm font-medium text-zinc-700">Forma de Pagamento *</Label>
             <Select value={method} onValueChange={setMethod}>
@@ -1406,6 +1437,47 @@ function PaymentDialog({
               </SelectContent>
             </Select>
           </div>
+          {method === 'CARTAO' && (
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Parcelas</Label>
+              <Select value={String(installments)} onValueChange={(v) => setInstallments(Number(v))}>
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n}x {n === 1 ? 'à vista' : `de ${formatCurrency(calcularParcelas(netAmount, n)[0])}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {installments > 1 && (
+                <p className="text-xs text-zinc-500">1ª parcela recebida hoje; as demais viram contas a receber mensais.</p>
+              )}
+            </div>
+          )}
+          {method === 'DINHEIRO' && (
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Valor recebido (R$)</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="Ex.: 200"
+                value={received}
+                onChange={(e) => setReceived(e.target.value)}
+              />
+              {troco !== null && !faltando && (
+                <p className="text-sm font-semibold text-emerald-700">Troco: {formatCurrency(troco)}</p>
+              )}
+              {faltando && troco !== null && (
+                <p className="text-sm font-semibold text-red-600">
+                  Faltam {formatCurrency(-troco)} para completar {formatCurrency(netAmount)}
+                </p>
+              )}
+            </div>
+          )}
           {method === 'PIX' && onPix && (
             <Button
               type="button"
@@ -1422,8 +1494,11 @@ function PaymentDialog({
             Cancelar
           </Button>
           <Button
-            onClick={() => onConfirm(method)}
-            disabled={loading || !method}
+            onClick={() => onConfirm(method, {
+              installments: method === 'CARTAO' ? installments : 1,
+              receivedAmount: method === 'DINHEIRO' && recebidoNum > 0 ? recebidoNum : undefined,
+            })}
+            disabled={loading || !method || faltando}
             className="bg-emerald-600 hover:bg-emerald-700 text-white"
           >
             {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
@@ -1448,7 +1523,7 @@ function OSDetail({
 }: {
   os: ServiceOrder
   onBack: () => void
-  onStatusChange: (id: string, status: OSStatus, paymentMethod?: string) => Promise<void>
+  onStatusChange: (id: string, status: OSStatus, paymentMethod?: string, opts?: { installments?: number; receivedAmount?: number }) => Promise<void>
   onEdit: (os: ServiceOrder) => void
   onDuplicateCreated?: (newOs: ServiceOrder) => void
   onPaid?: () => void
@@ -1469,6 +1544,12 @@ function OSDetail({
   const [showOsPix, setShowOsPix] = useState(false)
   const [osPixData, setOsPixData] = useState<{ qrCode: string; qrCodeBase64: string | null; amount: number; number: string } | null>(null)
   const [osPixChecking, setOsPixChecking] = useState(false)
+  const [photos, setPhotos] = useState<string[]>(() => parsePhotos(os.photos))
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [approvalSending, setApprovalSending] = useState(false)
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => { setPhotos(parsePhotos(os.photos)) }, [os.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // WhatsApp integration state
   const [waEnabled, setWaEnabled] = useState(false)
@@ -1491,7 +1572,7 @@ function OSDetail({
     fetchWaConfig()
   }, [office])
 
-  const handleSendWhatsApp = async (mode: 'estimate' | 'receipt') => {
+  const handleSendWhatsApp = async (mode: 'estimate' | 'receipt' | 'delay') => {
     if (!office) return
     setWaSending(true)
     setWaMessage(null)
@@ -1509,7 +1590,7 @@ function OSDetail({
         const phone = res.data?.phone || os.client?.phone || ''
         setWaMessage({
           type: 'success',
-          text: `${mode === 'estimate' ? 'Orçamento' : 'Recibo'} enviado via WhatsApp para ${phone}`,
+          text: `${mode === 'estimate' ? 'Orçamento' : mode === 'delay' ? 'Aviso de atraso' : 'Recibo'} enviado via WhatsApp para ${phone}`,
         })
       } else {
         setWaMessage({
@@ -1548,10 +1629,10 @@ function OSDetail({
     setShowReceipt(true)
   }
 
-  const handleStatusChange = async (newStatus: OSStatus, paymentMethod?: string) => {
+  const handleStatusChange = async (newStatus: OSStatus, paymentMethod?: string, opts?: { installments?: number; receivedAmount?: number }) => {
     setStatusLoading(true)
     try {
-      await onStatusChange(os.id, newStatus, paymentMethod)
+      await onStatusChange(os.id, newStatus, paymentMethod, opts)
     } finally {
       setStatusLoading(false)
       setPaymentOpen(false)
@@ -1703,6 +1784,108 @@ function OSDetail({
     }
   }
 
+  // Fotos da OS: comprime no cliente (máx 1200px, JPEG) e envia como data URL
+  const compressOsImage = (file: File) => new Promise<string>((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const max = 1200
+      const scale = Math.min(1, max / Math.max(img.width, img.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(img.width * scale))
+      canvas.height = Math.max(1, Math.round(img.height * scale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { URL.revokeObjectURL(url); reject(new Error('canvas indisponível')); return }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      URL.revokeObjectURL(url)
+      resolve(canvas.toDataURL('image/jpeg', 0.72))
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('imagem inválida')) }
+    img.src = url
+  })
+
+  const handlePhotosSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0 || uploadingPhoto) return
+    setUploadingPhoto(true)
+    try {
+      let current = photos
+      for (const file of Array.from(files)) {
+        if (current.length >= MAX_FOTOS_OS) { toast.error(`Limite de ${MAX_FOTOS_OS} fotos por OS`); break }
+        if (!file.type.startsWith('image/')) continue
+        const dataUrl = await compressOsImage(file)
+        const res = await apiFetch(`/api/service-orders/${os.id}/photos`, { method: 'POST', body: JSON.stringify({ photo: dataUrl }) })
+        if (res.success && Array.isArray(res.data?.photos)) current = res.data.photos
+        else { toast.error(res.error || 'Erro ao enviar a foto'); break }
+      }
+      setPhotos(current)
+    } catch {
+      toast.error('Erro ao processar a foto')
+    } finally {
+      setUploadingPhoto(false)
+    }
+  }
+
+  const handleRemovePhoto = async (index: number) => {
+    if (!window.confirm('Remover esta foto da OS?')) return
+    try {
+      const res = await apiFetch(`/api/service-orders/${os.id}/photos`, { method: 'DELETE', body: JSON.stringify({ index }) })
+      if (res.success && Array.isArray(res.data?.photos)) setPhotos(res.data.photos)
+      else toast.error(res.error || 'Erro ao remover a foto')
+    } catch {
+      toast.error('Erro de conexão ao remover a foto')
+    }
+  }
+
+  // Aprovação do orçamento pelo cliente (link público /aprovar/[token])
+  const fetchApprovalUrl = async (): Promise<string | null> => {
+    const linkRes = await apiFetch(`/api/service-orders/${os.id}/approval-link`, { method: 'POST', body: JSON.stringify({}) })
+    if (!linkRes.success || !linkRes.data?.url) {
+      toast.error(linkRes.error || 'Erro ao gerar o link de aprovação')
+      return null
+    }
+    return linkRes.data.url as string
+  }
+
+  const handleSendApproval = async () => {
+    if (!office || approvalSending) return
+    setApprovalSending(true)
+    try {
+      const url = await fetchApprovalUrl()
+      if (!url) return
+      if (waEnabled) {
+        const res = await apiFetch('/api/whatsapp/send-os', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ officeId: office.id, serviceOrderId: os.id, mode: 'approval', approvalUrl: url }),
+        })
+        if (res.success) toast.success('Orçamento enviado para aprovação do cliente via WhatsApp')
+        else toast.error(res.error || 'Erro ao enviar via WhatsApp — use "Copiar link"')
+      } else {
+        try {
+          await navigator.clipboard.writeText(url)
+          toast.success('Link de aprovação copiado — envie ao cliente')
+        } catch {
+          toast.error('Não foi possível copiar automaticamente')
+        }
+      }
+    } catch {
+      toast.error('Erro de conexão ao enviar a aprovação')
+    } finally {
+      setApprovalSending(false)
+    }
+  }
+
+  const handleCopyApprovalLink = async () => {
+    const url = await fetchApprovalUrl()
+    if (!url) return
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.success('Link de aprovação copiado')
+    } catch {
+      toast.error('Não foi possível copiar automaticamente — o link foi gerado, tente novamente')
+    }
+  }
+
   const pecaItems = os.items.filter((i) => i.type === 'PECA')
   const servicoItems = os.items.filter((i) => i.type === 'SERVICO')
 
@@ -1816,6 +1999,65 @@ function OSDetail({
         </div>
       )}
 
+      {/* Fotos da OS */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-sm font-semibold text-zinc-500 uppercase tracking-wide flex items-center gap-2">
+              <Camera className="w-4 h-4" /> Fotos ({photos.length}/{MAX_FOTOS_OS})
+            </CardTitle>
+            {os.status !== 'CANCELADA' && (
+              <>
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => { void handlePhotosSelected(e.target.files); e.target.value = '' }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploadingPhoto || photos.length >= MAX_FOTOS_OS}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="gap-1.5"
+                >
+                  {uploadingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                  Adicionar foto
+                </Button>
+              </>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent>
+          {photos.length === 0 ? (
+            <p className="text-sm text-zinc-400">Nenhuma foto ainda. Registre avarias na entrada e o antes/depois do serviço.</p>
+          ) : (
+            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+              {photos.map((src, idx) => (
+                <div key={idx} className="relative group">
+                  <a href={src} target="_blank" rel="noreferrer">
+                    <img src={src} alt={`Foto ${idx + 1} da OS`} className="w-full h-24 object-cover rounded-lg border border-zinc-200" />
+                  </a>
+                  {os.status !== 'CANCELADA' && (
+                    <button
+                      type="button"
+                      title="Remover foto"
+                      onClick={() => void handleRemovePhoto(idx)}
+                      className="absolute top-1 right-1 bg-red-600/90 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Items */}
       <Card>
         <CardHeader className="pb-3">
@@ -1927,6 +2169,18 @@ function OSDetail({
                   <span className="font-medium text-zinc-700">
                     {os.paymentMethod === 'PIX' ? 'PIX' : os.paymentMethod === 'CARTAO' ? 'Cartão' : 'Dinheiro'}
                   </span>
+                </div>
+              )}
+              {os.paymentMethod === 'CARTAO' && (os.installments || 1) > 1 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-zinc-500">Parcelas:</span>
+                  <span className="font-medium text-zinc-700">{os.installments}x no cartão</span>
+                </div>
+              )}
+              {os.amountReceived != null && Number(os.amountReceived) > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-zinc-500">Recebido:</span>
+                  <span className="font-medium text-zinc-700">{formatCurrency(Number(os.amountReceived))}</span>
                 </div>
               )}
               {os.paidAt && (
@@ -2051,6 +2305,34 @@ function OSDetail({
           </Button>
         )}
 
+        {/* Aprovação do cliente */}
+        {os.approvedAt ? (
+          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 text-sm font-medium">
+            <UserCheck className="w-4 h-4" />
+            Orçamento aprovado{os.approvedBy ? ` por ${os.approvedBy}` : ''} em {formatDate(os.approvedAt)}
+          </div>
+        ) : (os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && (
+          <>
+            <Button
+              variant="outline"
+              onClick={() => void handleSendApproval()}
+              disabled={approvalSending}
+              className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 gap-2"
+            >
+              {approvalSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserCheck className="w-4 h-4" />}
+              Enviar aprovação ao cliente
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void handleCopyApprovalLink()}
+              disabled={approvalSending}
+              className="border-zinc-300 text-zinc-600 hover:bg-zinc-50 gap-2"
+            >
+              <Send className="w-4 h-4" /> Copiar link
+            </Button>
+          </>
+        )}
+
         {/* WhatsApp Buttons */}
         {waEnabled && (
           <>
@@ -2063,6 +2345,17 @@ function OSDetail({
               {waSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4" />}
               Enviar Orçamento
             </Button>
+            {osAtrasada(os) && (
+              <Button
+                variant="outline"
+                onClick={() => handleSendWhatsApp('delay')}
+                disabled={waSending}
+                className="border-orange-300 text-orange-700 hover:bg-orange-50 gap-2"
+              >
+                {waSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                Avisar atraso
+              </Button>
+            )}
             {os.status === 'PAGA' && (
               <Button
                 variant="outline"
@@ -2094,9 +2387,10 @@ function OSDetail({
       <PaymentDialog
         open={paymentOpen}
         onClose={() => setPaymentOpen(false)}
-        onConfirm={(method) => handleStatusChange('PAGA', method)}
+        onConfirm={(method, opts) => handleStatusChange('PAGA', method, opts)}
         loading={statusLoading}
         onPix={() => void handleGenerateOsPix()}
+        netAmount={Math.max(0, Number(os.totalAmount) - Number(os.totalDiscount || 0))}
       />
 
       {/* PIX Mercado Pago da OS */}
@@ -2214,11 +2508,12 @@ export function ServiceOrdersModule() {
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [quickFilter, setQuickFilter] = useState<string>('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const limit = 10
-  const [stats, setStats] = useState<{ atrasadas: number; byStatus: { status: string; total: number; sumTotalAmount: number }[] } | null>(null)
+  const [stats, setStats] = useState<{ atrasadas: number; byStatus: { status: string; total: number; sumTotalAmount: number }[]; byMechanic?: { mechanicId: string | null; name: string; services: number; totalServices: number; totalCommission: number }[] } | null>(null)
 
   const [selectedOS, setSelectedOS] = useState<ServiceOrder | null>(null)
   const [editingOS, setEditingOS] = useState<ServiceOrder | null>(null)
@@ -2233,6 +2528,7 @@ export function ServiceOrdersModule() {
     try {
       const params = new URLSearchParams({ officeId })
       if (statusFilter && statusFilter !== 'all') params.set('status', statusFilter)
+      if (quickFilter) params.set('filter', quickFilter)
       if (search) params.set('search', search)
       params.set('page', String(page))
       params.set('limit', String(limit))
@@ -2255,17 +2551,17 @@ export function ServiceOrdersModule() {
     } finally {
       setLoading(false)
     }
-  }, [officeId, statusFilter, search, page])
+  }, [officeId, statusFilter, search, page, quickFilter])
 
   useEffect(() => {
     fetchOrders()
   }, [fetchOrders])
 
-  const handleStatusChange = async (id: string, newStatus: OSStatus, paymentMethod?: string) => {
+  const handleStatusChange = async (id: string, newStatus: OSStatus, paymentMethod?: string, opts?: { installments?: number; receivedAmount?: number }) => {
     try {
       const res = await apiFetch(`/api/service-orders/${id}/status`, {
         method: 'PUT',
-        body: JSON.stringify({ status: newStatus, paymentMethod }),
+        body: JSON.stringify({ status: newStatus, paymentMethod, installments: opts?.installments, receivedAmount: opts?.receivedAmount }),
       })
       if (res.success) {
         const frases: Partial<Record<OSStatus, string>> = {
@@ -2275,7 +2571,11 @@ export function ServiceOrdersModule() {
           CANCELADA: 'OS cancelada (estoque estornado)',
           ABERTA: 'OS voltou para Aberta',
         }
-        toast.success(frases[newStatus] || 'Status atualizado')
+        toast.success(
+          newStatus === 'PAGA' && opts?.installments && opts.installments > 1
+            ? `Pagamento registrado em ${opts.installments}x no cartão`
+            : frases[newStatus] || 'Status atualizado'
+        )
         await fetchOrders()
         // Refresh detail view
         const detailRes = await apiFetch(`/api/service-orders/${id}`)
@@ -2369,6 +2669,24 @@ export function ServiceOrdersModule() {
         </div>
       </div>
 
+      {/* Filtros rápidos */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { value: '', label: 'Todas' },
+          { value: 'atrasadas', label: 'Atrasadas' },
+          { value: 'paradas', label: 'Paradas há 3+ dias' },
+        ].map((chip) => (
+          <button
+            key={chip.value || 'all'}
+            type="button"
+            onClick={() => { setQuickFilter(chip.value); setPage(1) }}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${quickFilter === chip.value ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-600 border-zinc-300 hover:border-zinc-400'}`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
       {/* KPIs por status */}
       {stats && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2397,6 +2715,29 @@ export function ServiceOrdersModule() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {/* Produtividade por mecânico */}
+      {stats?.byMechanic && stats.byMechanic.length > 0 && (
+        <Card className="border-zinc-200/60">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold text-zinc-500 uppercase tracking-wide">Produtividade dos mecânicos</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1.5">
+            {stats.byMechanic.map((m, i) => (
+              <div key={m.mechanicId || i} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="font-medium text-zinc-800">
+                  {i + 1}. {m.name}{' '}
+                  <span className="text-zinc-400 font-normal">· {m.services} {m.services === 1 ? 'serviço' : 'serviços'}</span>
+                </span>
+                <span className="text-zinc-600">
+                  {formatCurrency(m.totalServices)}{' '}
+                  <span className="text-emerald-600 text-xs">(comissão {formatCurrency(m.totalCommission)})</span>
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       )}
 
       {/* Table */}
@@ -2449,6 +2790,12 @@ export function ServiceOrdersModule() {
                         <TableCell>
                           <StatusBadge status={os.status as OSStatus} />
                           <div className="flex flex-col items-start gap-1 mt-1">
+                            {os.approvedAt && (os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && (
+                              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">aprovada ✓</Badge>
+                            )}
+                            {!!os.photoCount && (
+                              <Badge variant="outline" className="bg-zinc-50 text-zinc-600 border-zinc-200 text-[10px]">fotos: {os.photoCount}</Badge>
+                            )}
                             {osAtrasada(os) && (
                               <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200 text-[10px]">Atrasada há {diasAtraso(os)}d</Badge>
                             )}
@@ -2485,6 +2832,8 @@ export function ServiceOrdersModule() {
                     {(osAtrasada(os) || rotuloPrazo(os) || ((os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && diasParada(os.updatedAt) >= 3)) && (
                       <div className="flex flex-wrap gap-1 mb-2">
                         {osAtrasada(os) && <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200 text-[10px]">Atrasada há {diasAtraso(os)}d</Badge>}
+                        {os.approvedAt && (os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">aprovada ✓</Badge>}
+                        {!!os.photoCount && <Badge variant="outline" className="bg-zinc-50 text-zinc-600 border-zinc-200 text-[10px]">fotos: {os.photoCount}</Badge>}
                         {!osAtrasada(os) && rotuloPrazo(os) && <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-[10px]">{rotuloPrazo(os)}</Badge>}
                         {(os.status === 'ABERTA' || os.status === 'EM_EXECUCAO') && diasParada(os.updatedAt) >= 3 && <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px]">parada há {diasParada(os.updatedAt)}d</Badge>}
                       </div>

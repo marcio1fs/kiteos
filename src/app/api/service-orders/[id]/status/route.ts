@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { calcularParcelas, round2 } from '@/lib/pdv/pdv-helpers';
+import { vencimentoParcela } from '@/lib/os/os-helpers';
 
 // Valid status transitions: ABERTA → EM_EXECUCAO → FINALIZADA → PAGA
 const VALID_TRANSITIONS: Record<string, string[]> = {
@@ -24,7 +26,7 @@ export async function PUT(
 
     const { id } = await params;
     const body = await request.json();
-    const { status: newStatus, paymentMethod } = body;
+    const { status: newStatus, paymentMethod, installments, receivedAmount } = body;
 
     if (!newStatus) {
       return NextResponse.json(
@@ -93,25 +95,38 @@ export async function PUT(
           updateData.paymentMethod = paymentMethod;
         }
 
-        // Create FinancialEntry (type: RECEBER)
-        // OS-05 FIX: totalAmount should be totalAmount - totalDiscount
-        const netAmount = Number(serviceOrder.totalAmount) - Number(serviceOrder.totalDiscount);
-        await tx.financialEntry.create({
-          data: {
-            type: 'RECEBER',
-            category: 'OS',
-            description: `Recebimento OS ${serviceOrder.number} - ${serviceOrder.client.name}`,
-            amount: Number(serviceOrder.totalAmount),
-            discount: Number(serviceOrder.totalDiscount),
-            totalAmount: Math.max(0, netAmount),
-            status: 'PAGO',
-            dueDate: new Date(),
-            paymentDate: new Date(),
-            paymentMethod: paymentMethod || serviceOrder.paymentMethod,
-            reference: serviceOrder.number,
-            officeId: serviceOrder.officeId,
-          },
-        });
+        // Create FinancialEntries (type: RECEBER) — 1 por parcela no cartão
+        // (1ª PAGO hoje; demais PENDENTE mensais, como no PDV)
+        const metodo = paymentMethod || serviceOrder.paymentMethod;
+        const nParcelas = metodo === 'CARTAO'
+          ? Math.min(12, Math.max(1, parseInt(String(installments || 1)) || 1))
+          : 1;
+        updateData.installments = nParcelas;
+        if (metodo === 'DINHEIRO' && Number(receivedAmount) > 0) {
+          updateData.amountReceived = Number(receivedAmount);
+        }
+
+        const grossParcelas = calcularParcelas(Number(serviceOrder.totalAmount), nParcelas);
+        const descParcelas = calcularParcelas(Number(serviceOrder.totalDiscount), nParcelas);
+        const hoje = new Date();
+        for (let i = 0; i < nParcelas; i++) {
+          await tx.financialEntry.create({
+            data: {
+              type: 'RECEBER',
+              category: 'OS',
+              description: `Recebimento OS ${serviceOrder.number} - ${serviceOrder.client.name}${nParcelas > 1 ? ` (${i + 1}/${nParcelas})` : ''}`,
+              amount: grossParcelas[i],
+              discount: descParcelas[i],
+              totalAmount: Math.max(0, round2(grossParcelas[i] - descParcelas[i])),
+              status: i === 0 ? 'PAGO' : 'PENDENTE',
+              dueDate: vencimentoParcela(hoje, i),
+              paymentDate: i === 0 ? hoje : null,
+              paymentMethod: metodo,
+              reference: serviceOrder.number,
+              officeId: serviceOrder.officeId,
+            },
+          });
+        }
 
         // NOTE: Stock deduction now happens at OS creation time, not at payment.
         // Stock was already deducted when PECA items were added to the OS.
