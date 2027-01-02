@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { requireAuth } from '@/lib/auth';
+import { requirePlatformOwner } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 
 // Plan definitions
@@ -20,13 +20,16 @@ const PLANS: Record<string, {
 };
 
 // GET /api/admin/subscriptions - Admin dashboard scoped to the caller's office
+// ACCESS: apenas o DONO DO SISTEMA (requirePlatformOwner — e-mail em
+// PLATFORM_OWNER_EMAIL, fail-closed). Nenhum cliente (nem ADMIN/OWNER de
+// outra oficina) acessa a tela admin de assinaturas.
 // SECURITY FIX (A4): there is no platform-level role (only OWNER/ADMIN/EMPLOYEE
 // per office), so this endpoint must never list other offices' subscriptions.
 // Results and stats are scoped to the office in the session token.
 export async function GET(request: NextRequest) {
   try {
-    // Require ADMIN or OWNER authentication
-    const auth = await requireAuth(request, undefined, 'ADMIN');
+    // Apenas o dono do sistema (fail-closed via PLATFORM_OWNER_EMAIL)
+    const auth = await requirePlatformOwner(request);
     if (!auth.payload) {
       return NextResponse.json(
         { success: false, error: auth.error.message },
