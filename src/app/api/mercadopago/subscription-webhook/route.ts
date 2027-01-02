@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { decryptToken } from '@/lib/token-encryption';
+import { getPlatformMpConfig } from '@/lib/platform-mp';
 
 // ============================================================================
 // SECURITY FIX: Added webhook signature validation (was completely missing!)
@@ -79,8 +80,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: 'No payment ID' }, { status: 400 });
       }
 
-      // Determine which access token to use
-      const mpAccessToken = process.env.MP_PLATFORM_ACCESS_TOKEN;
+      // Determine which access token to use (banco — Admin do Sistema — ou env)
+      const platformMp = await getPlatformMpConfig();
+      const mpAccessToken = platformMp.enabled ? platformMp.accessToken : null;
 
       // Try platform token first, then fall back to office tokens
       let paymentDetails: Record<string, unknown> | null = null;
@@ -90,7 +92,7 @@ export async function POST(request: NextRequest) {
         // ============================================================================
         // SECURITY FIX: Validate webhook signature with platform-level secret
         // ============================================================================
-        const platformSecret = process.env.MP_PLATFORM_WEBHOOK_SECRET;
+        const platformSecret = platformMp.webhookSecret;
         if (platformSecret) {
           if (!validateWebhookSignature(rawBody, mpSignature, platformSecret)) {
             logger.error('[MP Subscription Webhook] REJECTED: Invalid signature for platform token');

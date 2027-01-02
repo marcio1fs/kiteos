@@ -8,6 +8,7 @@ interface User {
   email: string
   name: string
   role: string
+  isPlatformOwner?: boolean
   officeId: string
 }
 
@@ -204,6 +205,7 @@ export type NavPage =
   | 'mechanics'
   | 'employees'
   | 'office-profile'
+  | 'platform-settings'
 
 interface NavState {
   currentPage: NavPage

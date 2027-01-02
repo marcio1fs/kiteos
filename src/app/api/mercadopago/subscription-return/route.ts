@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { decryptToken } from '@/lib/token-encryption';
+import { getPlatformMpConfig } from '@/lib/platform-mp';
 
 // GET /api/mercadopago/subscription-return - Handle return from MP checkout
 // SEC-10 FIX: Added requireAuth check and officeId ownership verification
@@ -33,10 +35,8 @@ export async function GET(request: NextRequest) {
       if (subscription.mpPreferenceId) {
         // Try to verify the payment status directly with MP API
         // This serves as a fallback in case the webhook hasn't been received yet
-        const mpAccessToken = process.env.MP_PLATFORM_ACCESS_TOKEN;
-        let accessToken = mpAccessToken && !mpAccessToken.includes('xxxxxxxx')
-          ? mpAccessToken
-          : null;
+        const platformMp = await getPlatformMpConfig();
+        let accessToken = platformMp.enabled ? platformMp.accessToken : null;
 
         // If no platform token, try the office's token
         if (!accessToken && subscription.officeId) {
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
             select: { mpAccessToken: true, mpEnabled: true },
           });
           if (office?.mpEnabled && office.mpAccessToken) {
-            accessToken = office.mpAccessToken;
+            accessToken = decryptToken(office.mpAccessToken) || office.mpAccessToken;
           }
         }
 
