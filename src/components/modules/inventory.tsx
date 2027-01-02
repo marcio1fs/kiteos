@@ -33,6 +33,7 @@ import {
   TrendingDown,
   Warehouse,
   Printer,
+  Barcode,
 } from 'lucide-react'
 import { printReport, buildReportHeader, fmtCurrency, fmtDate, escapeHtml } from '@/lib/print-utils'
 
@@ -215,6 +216,42 @@ export default function InventoryModule() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [partToDelete, setPartToDelete] = useState<Part | null>(null)
   const [editingPart, setEditingPart] = useState<Part | null>(null)
+  const [labelPart, setLabelPart] = useState<Part | null>(null)
+  const [labelCopies, setLabelCopies] = useState('1')
+  const barcodeSvgRef = React.useRef<SVGSVGElement>(null)
+
+  // Desenha o código de barras (Code128 real, escaneável) da etiqueta
+  useEffect(() => {
+    if (!labelPart || !barcodeSvgRef.current) return
+    let cancelled = false
+    import('jsbarcode')
+      .then((mod) => {
+        if (cancelled || !barcodeSvgRef.current) return
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const JsBarcode = (mod as any).default || (mod as any)
+        JsBarcode(barcodeSvgRef.current, labelPart.sku, {
+          format: 'CODE128',
+          height: 38,
+          width: 1.7,
+          fontSize: 12,
+          margin: 0,
+          displayValue: true,
+        })
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [labelPart])
+
+  const handlePrintLabels = () => {
+    if (!labelPart || !barcodeSvgRef.current) return
+    const svg = new XMLSerializer().serializeToString(barcodeSvgRef.current)
+    const copies = Math.min(50, Math.max(1, parseInt(labelCopies) || 1))
+    const label = `<div class="label"><div class="desc">${escapeHtml(labelPart.description)}</div>${svg}<div class="price">${escapeHtml(formatCurrency(Number(labelPart.salePrice)))}</div></div>`
+    const w = window.open('', '_blank')
+    if (!w) return
+    w.document.write(`<!DOCTYPE html><html><head><title>Etiqueta ${escapeHtml(labelPart.sku)}</title><style>@page{margin:4mm}body{font-family:Arial,Helvetica,sans-serif}.label{width:62mm;padding:3mm 2mm;text-align:center;border-bottom:1px dashed #bbb;page-break-inside:avoid}.desc{font-size:11px;font-weight:bold;max-height:28px;overflow:hidden}.label svg{max-width:100%;height:38px}.price{font-size:12px;font-weight:bold;color:#047857}</style></head><body>${label.repeat(copies)}<script>window.onload=function(){window.print()}</script></body></html>`)
+    w.document.close()
+  }
   const [partForm, setPartForm] = useState<PartForm>(emptyPartForm())
   const [saving, setSaving] = useState(false)
 
@@ -699,6 +736,9 @@ export default function InventoryModule() {
                           <TableCell>{getStockBadge(part)}</TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">
+                              <Button variant="ghost" size="icon" onClick={() => { setLabelPart(part); setLabelCopies('1') }} title="Etiqueta com código de barras">
+                                <Barcode className="h-4 w-4 text-emerald-600" />
+                              </Button>
                               <Button variant="ghost" size="icon" onClick={() => handleViewPart(part)} title="Ver detalhes">
                                 <Eye className="h-4 w-4" />
                               </Button>
@@ -734,6 +774,46 @@ export default function InventoryModule() {
             )}
           </CardContent>
         </Card>
+
+        {/* Etiqueta com código de barras */}
+        <Dialog open={!!labelPart} onOpenChange={(open) => { if (!open) setLabelPart(null) }}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Barcode className="w-5 h-5 text-emerald-600" /> Etiqueta da peça
+              </DialogTitle>
+            </DialogHeader>
+            {labelPart && (
+              <div className="space-y-4 py-1">
+                <div className="mx-auto w-[300px] max-w-full rounded-lg border-2 border-dashed border-zinc-300 bg-white p-4 text-center">
+                  <p className="text-sm font-bold text-zinc-900 line-clamp-2">{labelPart.description}</p>
+                  <div className="flex justify-center my-1">
+                    <svg ref={barcodeSvgRef} />
+                  </div>
+                  <p className="text-base font-bold text-emerald-700">{formatCurrency(Number(labelPart.salePrice))}</p>
+                  <p className="text-[11px] text-zinc-400">Estoque atual: {labelPart.quantity} {labelPart.unit}</p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Quantidade de etiquetas</Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={labelCopies}
+                    onChange={(e) => setLabelCopies(e.target.value)}
+                  />
+                  <p className="text-[11px] text-zinc-400">Cole na peça: no PDV, o leitor (USB) ou a câmera lê o código e adiciona ao carrinho.</p>
+                </div>
+              </div>
+            )}
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={() => setLabelPart(null)}>Fechar</Button>
+              <Button onClick={handlePrintLabels} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1">
+                <Printer className="w-4 h-4" /> Imprimir etiquetas
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* New/Edit Part Dialog */}
         <Dialog open={showPartDialog} onOpenChange={setShowPartDialog}>
