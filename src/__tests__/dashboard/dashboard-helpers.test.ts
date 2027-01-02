@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   deltaPct, formatarDelta, resumoEntregas, osParadas, vendasDeHoje, iniciais, saudacaoPorHora,
+  proximosAniversarios, revisoesProximas, progressoMeta, tempoRelativo,
 } from '@/lib/dashboard/dashboard-helpers'
 
 const AGORA = new Date(2027, 0, 15, 10, 0, 0) // 15/01/2027 10h
@@ -77,5 +78,72 @@ describe('iniciais / saudacaoPorHora', () => {
     expect(saudacaoPorHora(new Date(2027, 0, 15, 8))).toBe('Bom dia')
     expect(saudacaoPorHora(new Date(2027, 0, 15, 13))).toBe('Boa tarde')
     expect(saudacaoPorHora(new Date(2027, 0, 15, 20))).toBe('Boa noite')
+  })
+})
+
+describe('proximosAniversarios', () => {
+  it('inclui hoje e próximos 14 dias, ordenado', () => {
+    const clientes = [
+      { name: 'A', birthDate: '1990-01-20T00:00:00' },
+      { name: 'B', birthDate: '1990-01-15T00:00:00' },
+      { name: 'C', birthDate: '1990-02-10T00:00:00' },
+      { name: 'D', birthDate: null },
+    ]
+    const r = proximosAniversarios(clientes, AGORA)
+    expect(r.map((x) => x.cliente.name)).toEqual(['B', 'A'])
+    expect(r[0].emDias).toBe(0)
+    expect(r[1].emDias).toBe(5)
+  })
+
+  it('virada de ano: aniversário em janeiro visto em dezembro', () => {
+    const fimAno = new Date(2027, 11, 28, 10) // 28/12/2027
+    const r = proximosAniversarios([{ name: 'E', birthDate: '1995-01-02T00:00:00' }], fimAno)
+    expect(r).toHaveLength(1)
+    expect(r[0].emDias).toBe(5)
+  })
+
+  it('aniversário de ontem só volta no ano que vem (fora da janela)', () => {
+    expect(proximosAniversarios([{ birthDate: '1990-01-14T00:00:00' }], AGORA)).toHaveLength(0)
+  })
+})
+
+describe('revisoesProximas', () => {
+  it('inclui vencidas primeiro e os próximos 14 dias', () => {
+    const veiculos = [
+      { plate: 'AAA1', nextReviewAt: '2027-01-25T10:00:00' },
+      { plate: 'BBB2', nextReviewAt: '2027-01-12T10:00:00' },
+      { plate: 'CCC3', nextReviewAt: '2027-03-01T10:00:00' },
+      { plate: 'DDD4', nextReviewAt: null },
+    ]
+    const r = revisoesProximas(veiculos, AGORA)
+    expect(r.map((x) => x.veiculo.plate)).toEqual(['BBB2', 'AAA1'])
+    expect(r[0].vencida).toBe(true)
+    expect(r[0].emDias).toBe(-3)
+    expect(r[1].emDias).toBe(10)
+  })
+})
+
+describe('progressoMeta', () => {
+  it('sem meta retorna null', () => {
+    expect(progressoMeta(1000, null)).toBeNull()
+    expect(progressoMeta(1000, 0)).toBeNull()
+    expect(progressoMeta(1000, '')).toBeNull()
+  })
+
+  it('calcula % e falta; atingida ao bater a meta', () => {
+    expect(progressoMeta(7500, 10000)).toEqual({ meta: 10000, pct: 75, falta: 2500, atingida: false })
+    expect(progressoMeta(12000, 10000)?.atingida).toBe(true)
+    expect(progressoMeta(12000, 10000)?.pct).toBe(100)
+    expect(progressoMeta(5000, '10000')?.pct).toBe(50)
+  })
+})
+
+describe('tempoRelativo', () => {
+  it('formata minutos, horas, ontem e dias', () => {
+    expect(tempoRelativo('2027-01-15T09:55:00', AGORA)).toBe('há 5min')
+    expect(tempoRelativo('2027-01-15T08:00:00', AGORA)).toBe('há 2h')
+    expect(tempoRelativo('2027-01-14T09:00:00', AGORA)).toBe('ontem')
+    expect(tempoRelativo('2027-01-12T09:00:00', AGORA)).toBe('há 3d')
+    expect(tempoRelativo('2026-12-01T09:00:00', AGORA)).toMatch(/01\/12\/26/)
   })
 })

@@ -115,6 +115,9 @@ export async function PUT(
         ...(body.creditLimit !== undefined && {
           creditLimit: body.creditLimit === null || body.creditLimit === '' ? null : Math.max(0, Number(body.creditLimit) || 0),
         }),
+        ...(body.birthDate !== undefined && {
+          birthDate: body.birthDate ? new Date(body.birthDate) : null,
+        }),
       },
     });
 

@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { plate, brand, model, year, color, km, chassi, clientId, officeId } = body;
+    const { plate, brand, model, year, color, km, chassi, lastReviewAt, nextReviewAt, clientId, officeId } = body;
 
     if (!plate || !clientId || !officeId) {
       return NextResponse.json(
@@ -132,6 +132,8 @@ export async function POST(request: NextRequest) {
         color: color || null,
         km: km || null,
         chassi: chassi || null,
+        lastReviewAt: lastReviewAt ? new Date(lastReviewAt) : null,
+        nextReviewAt: nextReviewAt ? new Date(nextReviewAt) : null,
         clientId,
         officeId,
       },

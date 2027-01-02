@@ -45,6 +45,7 @@ export async function GET(
         active: office.active,
         regimeTributario: office.regimeTributario,
         ibsCbsForaDoDas: office.ibsCbsForaDoDas,
+        monthlyGoal: office.monthlyGoal,
       },
     })
   } catch (error) {
@@ -78,7 +79,7 @@ export async function PUT(
     }
 
     const body = await request.json()
-    const { name, email, phone, address, city, state, zipCode, regimeTributario, ibsCbsForaDoDas } = body
+    const { name, email, phone, address, city, state, zipCode, regimeTributario, ibsCbsForaDoDas, monthlyGoal } = body
 
     // ============================================================================
     // SECURITY FIX: Validate input lengths to prevent excessive data
@@ -114,6 +115,9 @@ export async function PUT(
         ...(zipCode !== undefined && { zipCode }),
         ...(regimeTributario !== undefined && { regimeTributario }),
         ...(ibsCbsForaDoDas !== undefined && { ibsCbsForaDoDas }),
+        ...(monthlyGoal !== undefined && {
+          monthlyGoal: monthlyGoal === null || monthlyGoal === '' ? null : Math.max(0, Number(monthlyGoal) || 0),
+        }),
       },
     })
 
@@ -133,6 +137,7 @@ export async function PUT(
         active: office.active,
         regimeTributario: office.regimeTributario,
         ibsCbsForaDoDas: office.ibsCbsForaDoDas,
+        monthlyGoal: office.monthlyGoal,
       },
     })
   } catch (error) {

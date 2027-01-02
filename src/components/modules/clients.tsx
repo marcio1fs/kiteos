@@ -55,6 +55,8 @@ interface VehicleData {
   color?: string | null
   km?: number | null
   chassi?: string | null
+  lastReviewAt?: string | null
+  nextReviewAt?: string | null
 }
 
 interface ServiceOrderSimple {
@@ -77,6 +79,7 @@ interface ClientData {
   state?: string | null
   zipCode?: string | null
   creditLimit?: number | string | null
+  birthDate?: string | null
   createdAt: string
   vehicles: VehicleData[]
   serviceOrders?: ServiceOrderSimple[]
@@ -156,6 +159,7 @@ function ClientFormDialog({
   const [state, setState] = useState('')
   const [zipCode, setZipCode] = useState('')
   const [creditLimit, setCreditLimit] = useState('')
+  const [birthDate, setBirthDate] = useState('')
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [lookingUpCNPJ, setLookingUpCNPJ] = useState(false)
@@ -173,6 +177,7 @@ function ClientFormDialog({
       setState(editingClient.state || '')
       setZipCode(editingClient.zipCode || '')
       setCreditLimit(editingClient.creditLimit != null ? String(editingClient.creditLimit) : '')
+      setBirthDate(editingClient.birthDate ? new Date(editingClient.birthDate).toISOString().slice(0, 10) : '')
     } else {
       setName('')
       setCpfCnpj('')
@@ -183,6 +188,7 @@ function ClientFormDialog({
       setState('')
       setZipCode('')
       setCreditLimit('')
+      setBirthDate('')
     }
     setErrorMsg('')
     setLookupSuccess(null)
@@ -271,6 +277,7 @@ function ClientFormDialog({
         state: state.trim() || null,
         zipCode: zipCode.trim() || null,
         creditLimit: creditLimit.trim() === '' ? null : Math.max(0, parseFloat(creditLimit.replace(',', '.')) || 0),
+        birthDate: birthDate || null,
       }
 
       let res
@@ -464,6 +471,15 @@ function ClientFormDialog({
               />
               <p className="text-[11px] text-zinc-400">Em branco = sem limite nas vendas a prazo do PDV.</p>
             </div>
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Data de nascimento</Label>
+              <Input
+                type="date"
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
+              />
+              <p className="text-[11px] text-zinc-400">Aniversários próximos aparecem na Dashboard.</p>
+            </div>
           </div>
         </div>
 
@@ -509,6 +525,8 @@ function VehicleFormDialog({
   const [color, setColor] = useState('')
   const [km, setKm] = useState('')
   const [chassi, setChassi] = useState('')
+  const [lastReviewAt, setLastReviewAt] = useState('')
+  const [nextReviewAt, setNextReviewAt] = useState('')
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [lookingUpPlaca, setLookingUpPlaca] = useState(false)
@@ -523,6 +541,8 @@ function VehicleFormDialog({
       setColor(editingVehicle.color || '')
       setKm(editingVehicle.km?.toString() || '')
       setChassi(editingVehicle.chassi || '')
+      setLastReviewAt(editingVehicle.lastReviewAt ? new Date(editingVehicle.lastReviewAt).toISOString().slice(0, 10) : '')
+      setNextReviewAt(editingVehicle.nextReviewAt ? new Date(editingVehicle.nextReviewAt).toISOString().slice(0, 10) : '')
     } else {
       setPlate('')
       setBrand('')
@@ -531,6 +551,8 @@ function VehicleFormDialog({
       setColor('')
       setKm('')
       setChassi('')
+      setLastReviewAt('')
+      setNextReviewAt('')
     }
     setErrorMsg('')
     setLookupSuccess(false)
@@ -584,6 +606,8 @@ function VehicleFormDialog({
         color: color.trim() || null,
         km: km ? parseInt(km) : null,
         chassi: chassi.trim() || null,
+        lastReviewAt: lastReviewAt || null,
+        nextReviewAt: nextReviewAt || null,
         clientId,
         officeId: user?.officeId,
       }
@@ -680,6 +704,26 @@ function VehicleFormDialog({
                 value={chassi}
                 onChange={(e) => setChassi(e.target.value.toUpperCase())}
               />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Última revisão</Label>
+              <Input
+                type="date"
+                value={lastReviewAt}
+                onChange={(e) => setLastReviewAt(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Próxima revisão</Label>
+              <Input
+                type="date"
+                value={nextReviewAt}
+                onChange={(e) => setNextReviewAt(e.target.value)}
+              />
+              <p className="text-[11px] text-zinc-400">Revisões vencidas ou próximas aparecem na Dashboard.</p>
             </div>
           </div>
 

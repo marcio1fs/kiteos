@@ -120,3 +120,24 @@
     @apply bg-background text-foreground;
   }
 }
+
+
+/* Tema escuro: remapeia utilitários zinc/branco hardcoded dos módulos
+   para os tokens semânticos (bg-card, foreground, border...). */
+.dark .bg-zinc-50 { background-color: hsl(var(--background)); }
+.dark .bg-zinc-100 { background-color: hsl(var(--muted)); }
+.dark .bg-white { background-color: hsl(var(--card)); }
+.dark .border-zinc-200 { border-color: hsl(var(--border)); }
+.dark .border-zinc-100 { border-color: hsl(var(--border)); }
+.dark .text-zinc-900,
+.dark .text-zinc-800 { color: hsl(var(--foreground)); }
+.dark .text-zinc-700,
+.dark .text-zinc-600 { color: hsl(var(--muted-foreground)); }
+.dark .text-zinc-500,
+.dark .text-zinc-400 { color: hsl(var(--muted-foreground)) !important; }
+.dark .hover\:bg-zinc-50:hover,
+.dark .hover\:bg-zinc-100:hover { background-color: hsl(var(--muted)); }
+.dark .hover\:bg-zinc-800:hover { background-color: hsl(var(--muted)); }
+.dark input,
+.dark textarea,
+.dark select { background-color: hsl(var(--background)); color: hsl(var(--foreground)); }

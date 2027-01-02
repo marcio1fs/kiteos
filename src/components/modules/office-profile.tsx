@@ -50,6 +50,7 @@ export function OfficeProfileModule() {
     // Reforma Tributária (EC 132/2023 / LC 214/2025)
     regimeTributario: office?.regimeTributario || 'SIMPLES_NACIONAL',
     ibsCbsForaDoDas: office?.ibsCbsForaDoDas || false,
+    monthlyGoal: office?.monthlyGoal != null ? String(office.monthlyGoal) : '',
   })
 
   // WhatsApp config state
@@ -465,6 +466,19 @@ export function OfficeProfileModule() {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 className="border-zinc-200"
               />
+            </div>
+            <div className="space-y-2">
+              <Label>Meta mensal de faturamento (R$)</Label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.monthlyGoal}
+                onChange={(e) => setForm({ ...form, monthlyGoal: e.target.value })}
+                placeholder="Sem meta"
+                className="border-zinc-200"
+              />
+              <p className="text-[11px] text-zinc-400">Progresso aparece na Dashboard. Em branco = sem meta.</p>
             </div>
             <div className="space-y-2">
               <Label>Telefone</Label>

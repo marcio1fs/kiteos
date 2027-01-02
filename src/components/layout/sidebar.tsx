@@ -24,9 +24,12 @@ import {
   Shield,
   ShieldCheck,
   UserCheck,
+  Sun,
+  Moon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useState } from 'react'
+import { useTema } from '@/lib/theme'
 
 const navItems = [
   { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
@@ -47,6 +50,22 @@ const navItems = [
   { id: 'ai-assistant' as const, label: 'IA Assistente', icon: Bot },
   { id: 'office-profile' as const, label: 'Perfil Oficina', icon: Settings },
 ]
+
+function ThemeToggle({ collapsed = false, onClick, className = '' }: { collapsed?: boolean; onClick?: () => void; className?: string }) {
+  const { tema, alternar } = useTema()
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => { alternar(); onClick?.() }}
+      className={`w-full text-zinc-400 hover:bg-zinc-800 justify-start gap-2 ${className}`}
+      title={tema === 'dark' ? 'Tema claro' : 'Tema escuro'}
+    >
+      {tema === 'dark' ? <Sun className="w-4 h-4 shrink-0" /> : <Moon className="w-4 h-4 shrink-0" />}
+      {!collapsed && <span>{tema === 'dark' ? 'Tema claro' : 'Tema escuro'}</span>}
+    </Button>
+  )
+}
 
 export function Sidebar() {
   const { currentPage, setPage } = useNavStore()
@@ -114,6 +133,7 @@ export function Sidebar() {
             <p className="text-[10px] text-zinc-500 truncate">{user?.name} · {user?.role}</p>
           </div>
         )}
+        <ThemeToggle collapsed={collapsed} />
         <Button
           variant="ghost"
           size="sm"
@@ -196,6 +216,7 @@ export function MobileNav() {
                   <p className="text-[10px] text-zinc-500 truncate">{user?.name}</p>
                 </div>
               )}
+              <ThemeToggle onClick={() => setOpen(false)} />
               <Button
                 variant="ghost"
                 size="sm"
