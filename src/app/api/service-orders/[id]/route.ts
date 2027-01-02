@@ -74,6 +74,8 @@ export async function PUT(
     const {
       description,
       diagnosis,
+      entryChecklist,
+      predictedDeliveryAt,
       totalDiscount,
       paymentMethod,
       items,
@@ -108,6 +110,8 @@ export async function PUT(
 
     if (description !== undefined) updateData.description = description;
     if (diagnosis !== undefined) updateData.diagnosis = diagnosis;
+    if (entryChecklist !== undefined) updateData.entryChecklist = entryChecklist || null;
+    if (predictedDeliveryAt !== undefined) updateData.predictedDeliveryAt = predictedDeliveryAt ? new Date(predictedDeliveryAt) : null;
     if (paymentMethod !== undefined) updateData.paymentMethod = paymentMethod;
     if (totalDiscount !== undefined) updateData.totalDiscount = totalDiscount;
 

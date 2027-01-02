@@ -5,8 +5,8 @@ import { requireAuth } from '@/lib/auth';
 // Valid status transitions: ABERTA → EM_EXECUCAO → FINALIZADA → PAGA
 const VALID_TRANSITIONS: Record<string, string[]> = {
   ABERTA: ['EM_EXECUCAO', 'CANCELADA'],
-  EM_EXECUCAO: ['FINALIZADA', 'CANCELADA'],
-  FINALIZADA: ['PAGA', 'CANCELADA'],
+  EM_EXECUCAO: ['FINALIZADA', 'ABERTA', 'CANCELADA'],
+  FINALIZADA: ['PAGA', 'EM_EXECUCAO', 'CANCELADA'],
   PAGA: [],
   CANCELADA: [],
 };
