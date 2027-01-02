@@ -217,7 +217,7 @@ export async function POST(request: NextRequest) {
     if (paymentMethod) {
       valorIbsCbsIsVenda = await calcularIbsCbsIsItens(
         officeId,
-        processedItems.map((i) => ({ partId: i.partId, valorTotal: i.totalPrice })),
+        processedItems.map((i: { partId: string | null; totalPrice: number }) => ({ partId: i.partId, valorTotal: i.totalPrice })),
         competenciaVenda,
       );
       if (subtotal > 0 && discount > 0) {
