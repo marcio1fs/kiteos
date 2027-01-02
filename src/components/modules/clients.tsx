@@ -76,6 +76,7 @@ interface ClientData {
   city?: string | null
   state?: string | null
   zipCode?: string | null
+  creditLimit?: number | string | null
   createdAt: string
   vehicles: VehicleData[]
   serviceOrders?: ServiceOrderSimple[]
@@ -154,6 +155,7 @@ function ClientFormDialog({
   const [city, setCity] = useState('')
   const [state, setState] = useState('')
   const [zipCode, setZipCode] = useState('')
+  const [creditLimit, setCreditLimit] = useState('')
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [lookingUpCNPJ, setLookingUpCNPJ] = useState(false)
@@ -170,6 +172,7 @@ function ClientFormDialog({
       setCity(editingClient.city || '')
       setState(editingClient.state || '')
       setZipCode(editingClient.zipCode || '')
+      setCreditLimit(editingClient.creditLimit != null ? String(editingClient.creditLimit) : '')
     } else {
       setName('')
       setCpfCnpj('')
@@ -179,6 +182,7 @@ function ClientFormDialog({
       setCity('')
       setState('')
       setZipCode('')
+      setCreditLimit('')
     }
     setErrorMsg('')
     setLookupSuccess(null)
@@ -266,6 +270,7 @@ function ClientFormDialog({
         city: city.trim() || null,
         state: state.trim() || null,
         zipCode: zipCode.trim() || null,
+        creditLimit: creditLimit.trim() === '' ? null : Math.max(0, parseFloat(creditLimit.replace(',', '.')) || 0),
       }
 
       let res
@@ -446,6 +451,18 @@ function ClientFormDialog({
                   <SearchCheck className="w-3 h-3" /> Endereço preenchido pelo CEP
                 </p>
               )}
+            </div>
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-zinc-700">Limite de fiado (R$)</Label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Sem limite"
+                value={creditLimit}
+                onChange={(e) => setCreditLimit(e.target.value)}
+              />
+              <p className="text-[11px] text-zinc-400">Em branco = sem limite nas vendas a prazo do PDV.</p>
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ import { generateNextNumber } from '@/lib/numbering';
 import { calcularSplitPagamento } from '@/lib/fiscal/split-payment';
 import { calcularIbsCbsIsItens } from '@/lib/fiscal/venda-fiscal';
 import { round2 } from '@/lib/fiscal/reforma-tributaria';
+import { calcularParcelas, validarLimiteFiado } from '@/lib/pdv/pdv-helpers';
 
 // GET /api/sales - List sales
 export async function GET(request: NextRequest) {
@@ -105,6 +106,7 @@ export async function POST(request: NextRequest) {
       userId: bodyUserId,
       discount = 0,
       paymentMethod,
+      installments,
       obs,
       items = [],
     } = body;
@@ -209,6 +211,37 @@ export async function POST(request: NextRequest) {
 
     // Determine status based on payment method
     const status = paymentMethod ? 'PAGA' : 'ABERTA';
+
+    // Parcelas do cartão (1 = à vista); demais formas de pagamento = à vista
+    const nParcelas = paymentMethod === 'CARTAO'
+      ? Math.min(12, Math.max(1, parseInt(String(installments || 1)) || 1))
+      : 1;
+
+    // Limite de fiado: venda a prazo só com crédito disponível do cliente
+    if (!paymentMethod && clientId) {
+      const clienteFiado = await db.client.findFirst({
+        where: { id: clientId, officeId },
+        select: { creditLimit: true },
+      });
+      if (clienteFiado?.creditLimit != null) {
+        const agg = await db.sale.aggregate({
+          where: { clientId, officeId, status: 'ABERTA', deleted: false },
+          _sum: { totalAmount: true },
+        });
+        const emAberto = Number(agg._sum.totalAmount || 0);
+        const limite = Number(clienteFiado.creditLimit);
+        if (validarLimiteFiado(emAberto, totalAmount, limite).excede) {
+          const fmt = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Limite de fiado excedido: cliente já deve ${fmt(emAberto)} e esta venda é ${fmt(totalAmount)} — limite é ${fmt(limite)}`,
+            },
+            { status: 422 }
+          );
+        }
+      }
+    }
 
     // Split payment (Fase 2): IBS/CBS/IS da venda e líquido na liquidação.
     // A tela do PDV usa esta rota — o cálculo precisa existir aqui também.
@@ -320,28 +353,32 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      // === CREATE FINANCIAL ENTRY IF PAID ===
+      // === CREATE FINANCIAL ENTRIES IF PAID (parcelado no cartão = 1 lançamento por parcela) ===
       if (paymentMethod) {
-        await tx.financialEntry.create({
-          data: {
-            type: 'RECEBER',
-            category: 'PDV',
-            description: `Venda ${finalNumber}`,
-            amount: totalAmount,
-            discount: 0,
-            interest: 0,
-            totalAmount,
-            status: 'PAGO',
-            dueDate: new Date(),
-            paymentDate: new Date(),
-            paymentMethod,
-            valorSplit: split.valorSplit,
-            valorLiquido: split.valorLiquido,
-            reference: finalNumber,
-            saleId: newSale.id,
-            officeId,
-          },
-        });
+        const parcelas = calcularParcelas(totalAmount, nParcelas);
+        for (let idx = 0; idx < parcelas.length; idx++) {
+          const primeira = idx === 0;
+          await tx.financialEntry.create({
+            data: {
+              type: 'RECEBER',
+              category: 'PDV',
+              description: nParcelas > 1 ? `Venda ${finalNumber} (${idx + 1}/${nParcelas})` : `Venda ${finalNumber}`,
+              amount: parcelas[idx],
+              discount: 0,
+              interest: 0,
+              totalAmount: parcelas[idx],
+              status: primeira ? 'PAGO' : 'PENDENTE',
+              dueDate: new Date(Date.now() + idx * 30 * 24 * 60 * 60 * 1000),
+              paymentDate: primeira ? new Date() : null,
+              paymentMethod,
+              valorSplit: primeira ? split.valorSplit : 0,
+              valorLiquido: primeira ? split.valorLiquido : parcelas[idx],
+              reference: finalNumber,
+              saleId: newSale.id,
+              officeId,
+            },
+          });
+        }
       }
 
       return newSale;

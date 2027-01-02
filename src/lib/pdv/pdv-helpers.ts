@@ -43,10 +43,57 @@ export const ROTULO_PAGAMENTO: Record<string, string> = {
   PIX: 'PIX',
   CARTAO: 'Cartão',
   BOLETO: 'Boleto',
+  MERCADO_PAGO: 'Pix (Mercado Pago)',
 };
 
 /** Rótulo amigável da forma de pagamento (fallback: o próprio código). */
 export function rotuloPagamento(metodo?: string | null): string {
   if (!metodo) return 'A prazo';
   return ROTULO_PAGAMENTO[metodo] || metodo;
+}
+
+/** Parcelas do cartão: divide em centavos iguais; a última absorve o resto. */
+export function calcularParcelas(total: number, n: number): number[] {
+  const qtd = Math.min(12, Math.max(1, Math.floor(Number(n) || 1)));
+  const t = round2(Math.max(0, total || 0));
+  if (qtd === 1) return [t];
+  const base = round2(t / qtd);
+  const parcelas = Array.from({ length: qtd }, () => base);
+  parcelas[qtd - 1] = round2(t - base * (qtd - 1));
+  return parcelas;
+}
+
+export interface LimiteFiado {
+  excede: boolean;
+  /** Quanto ainda pode vender a prazo (null = sem limite configurado). */
+  disponivel: number | null;
+}
+
+/** Valida o limite de fiado: em aberto + nova venda não pode passar do limite. */
+export function validarLimiteFiado(
+  emAberto: number,
+  novaVenda: number,
+  limite: number | null | undefined,
+): LimiteFiado {
+  if (limite === null || limite === undefined) {
+    return { excede: false, disponivel: null };
+  }
+  const aberto = round2(Math.max(0, emAberto || 0));
+  const disponivel = round2(Math.max(0, limite - aberto));
+  return {
+    excede: round2(aberto + Math.max(0, novaVenda || 0)) > limite,
+    disponivel,
+  };
+}
+
+/** Rótulo da venda em espera (nome do cliente ou horário). */
+export function montarRotuloEspera(
+  nomeCliente: string | null | undefined,
+  quando: Date,
+): string {
+  const nome = (nomeCliente || '').trim();
+  if (nome) return nome;
+  const hh = String(quando.getHours()).padStart(2, '0');
+  const mm = String(quando.getMinutes()).padStart(2, '0');
+  return `Venda das ${hh}:${mm}`;
 }

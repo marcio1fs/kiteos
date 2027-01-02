@@ -52,6 +52,12 @@ import {
   CircleDollarSign,
   CheckCircle2,
   Clock,
+  Pause,
+  Play,
+  Camera,
+  ClipboardList,
+  Barcode,
+  Copy,
 } from 'lucide-react'
 
 // =============================================
@@ -77,6 +83,7 @@ interface ClientSimple {
   name: string
   cpfCnpj?: string | null
   phone?: string | null
+  creditLimit?: number | string | null
 }
 
 interface EmployeeSimple {
@@ -93,6 +100,44 @@ interface CartItem {
   totalPrice: number
   available: number
   unit: string
+}
+
+interface HeldSale {
+  id: string
+  at: string
+  label: string
+  items: CartItem[]
+  discount: number
+  discountType: 'VALUE' | 'PERCENT'
+  obs: string
+  clientId: string | null
+  clientName: string
+  sellerId: string
+}
+
+interface ClientCredit {
+  creditLimit: number | null
+  emAberto: number
+  vendasAbertas: number
+  disponivel: number | null
+}
+
+interface OsResumo {
+  id: string
+  number: string
+  status: string
+  clientName: string
+  vehicle: string
+  total: number
+}
+
+interface PixData {
+  saleId: string
+  number: string
+  amount: number
+  qrCode: string
+  qrCodeBase64: string | null
+  sale: SaleData
 }
 
 interface SaleData {
@@ -144,7 +189,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
 
 import { printReport, buildReportHeader, fmtCurrency, fmtDate } from '@/lib/print-utils'
 import { toast } from 'sonner'
-import { calcularDescontoPDV, calcularTroco, rotuloPagamento } from '@/lib/pdv/pdv-helpers'
+import { calcularDescontoPDV, calcularTroco, rotuloPagamento, calcularParcelas, montarRotuloEspera } from '@/lib/pdv/pdv-helpers'
 import { PdvReceipt } from '@/components/modules/pdv-receipt'
 import { ClientInvoiceDoc, type ClientInvoiceData } from '@/components/modules/client-invoice-doc'
 
@@ -170,6 +215,7 @@ export function PDVModule() {
   const [loadingParts, setLoadingParts] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState<number>(-1)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
   const finalizeRef = useRef<(() => void) | null>(null)
 
   // Client search
@@ -225,6 +271,22 @@ export function PDVModule() {
   const [historySearch, setHistorySearch] = useState('')
   const [historyStatus, setHistoryStatus] = useState('')
   const [clock, setClock] = useState('')
+
+  // PDV turbinado: parcelas, espera, câmera, Pix MP, importar OS, fiado
+  const [cardInstallments, setCardInstallments] = useState(1)
+  const [lastInstallments, setLastInstallments] = useState(1)
+  const [heldSales, setHeldSales] = useState<HeldSale[]>([])
+  const [showHeld, setShowHeld] = useState(false)
+  const [showScanner, setShowScanner] = useState(false)
+  const [scannerError, setScannerError] = useState('')
+  const [showPix, setShowPix] = useState(false)
+  const [pixData, setPixData] = useState<PixData | null>(null)
+  const [pixChecking, setPixChecking] = useState(false)
+  const [showOsPicker, setShowOsPicker] = useState(false)
+  const [osSearch, setOsSearch] = useState('')
+  const [osList, setOsList] = useState<OsResumo[]>([])
+  const [osLoading, setOsLoading] = useState(false)
+  const [clientCredit, setClientCredit] = useState<ClientCredit | null>(null)
 
   // Client Invoice modal
   const [showClientInvoice, setShowClientInvoice] = useState(false)
@@ -432,6 +494,96 @@ export function PDVModule() {
     setSelectedIndex(-1)
   }
 
+  // ---------- Leitor de código de barras pela câmera ----------
+  const handleScannedCode = async (code: string) => {
+    setShowScanner(false)
+    try {
+      const params = new URLSearchParams({ officeId, search: code, limit: '5' })
+      const res = await apiFetch(`/api/parts?${params.toString()}`)
+      const found: PartData[] = res.success && Array.isArray(res.data)
+        ? res.data.filter((p: PartData) => p.quantity > 0 && !p.deleted)
+        : []
+      const exact = found.find((p) => p.sku.toLowerCase() === code.toLowerCase())
+      if (exact) {
+        addToCart(exact)
+        toast.success(`${exact.description} adicionado pela câmera`)
+        return
+      }
+      if (found.length === 1) {
+        addToCart(found[0])
+        toast.success(`${found[0].description} adicionado pela câmera`)
+        return
+      }
+      setSearchTerm(code)
+      fetchParts(code)
+      toast.error(`Código "${code}" não encontrado no estoque — confira a busca abaixo`)
+    } catch {
+      setSearchTerm(code)
+      toast.error('Erro ao buscar o código lido')
+    }
+  }
+
+  const openScanner = () => {
+    setScannerError('')
+    setShowScanner(true)
+  }
+
+  useEffect(() => {
+    if (!showScanner) return
+    let stream: MediaStream | null = null
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const stopTracks = () => { stream?.getTracks().forEach((t) => t.stop()) }
+    const start = async () => {
+      const nav = navigator as Navigator & { mediaDevices?: MediaDevices }
+      if (!nav.mediaDevices?.getUserMedia) {
+        setScannerError('Este navegador não permite acesso à câmera.')
+        return
+      }
+      try {
+        stream = await nav.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+      } catch {
+        setScannerError('Não foi possível abrir a câmera. Verifique a permissão do navegador.')
+        return
+      }
+      if (stopped) { stopTracks(); return }
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream
+        try { await videoRef.current.play() } catch { /* noop */ }
+      }
+      const Detector = (window as unknown as {
+        BarcodeDetector?: new (opts: { formats: string[] }) => {
+          detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>
+        }
+      }).BarcodeDetector
+      if (!Detector) {
+        setScannerError('Leitura por câmera não suportada neste navegador. Use Chrome ou Edge — ou um leitor de código de barras USB na busca.')
+        return
+      }
+      const detector = new Detector({ formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e'] })
+      const loop = async () => {
+        if (stopped) return
+        if (videoRef.current && videoRef.current.readyState >= 2) {
+          try {
+            const codes = await detector.detect(videoRef.current)
+            const code = codes?.[0]?.rawValue ? String(codes[0].rawValue).trim() : ''
+            if (code) {
+              stopped = true
+              stopTracks()
+              void handleScannedCode(code)
+              return
+            }
+          } catch { /* tenta de novo */ }
+        }
+        timer = setTimeout(loop, 250)
+      }
+      void loop()
+    }
+    void start()
+    return () => { stopped = true; if (timer) clearTimeout(timer); stopTracks() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showScanner])
+
   const updateQuantity = (partId: string, newQty: number) => {
     if (newQty <= 0) {
       removeFromCart(partId)
@@ -454,6 +606,8 @@ export function PDVModule() {
     setDiscountType('VALUE')
     setObs('')
     setAmountReceived('')
+    setCardInstallments(1)
+    setClientCredit(null)
     setSelectedClientId(null)
     setSelectedClientName('')
   }
@@ -515,11 +669,22 @@ export function PDVModule() {
     }
   }, [officeId])
 
+  const fetchClientCredit = useCallback(async (clientId: string) => {
+    try {
+      const res = await apiFetch(`/api/clients/${clientId}/credit`)
+      if (res.success) setClientCredit(res.data as ClientCredit)
+      else setClientCredit(null)
+    } catch {
+      setClientCredit(null)
+    }
+  }, [])
+
   const selectClient = (client: ClientSimple) => {
     setSelectedClientId(client.id)
     setSelectedClientName(client.name)
     setShowClientPicker(false)
     setClientSearch('')
+    fetchClientCredit(client.id)
   }
 
   // =============================================
@@ -615,6 +780,10 @@ export function PDVModule() {
       toast.error(`Valor recebido (${formatCurrency(receivedValue)}) é menor que o total (${formatCurrency(totalAmount)})`)
       return
     }
+    if (paymentMethod === '' && selectedClientId && clientCredit?.creditLimit != null && clientCredit.disponivel != null && totalAmount > clientCredit.disponivel) {
+      toast.error(`Limite de fiado excedido: disponível ${formatCurrency(clientCredit.disponivel)} (em aberto ${formatCurrency(clientCredit.emAberto)} de ${formatCurrency(clientCredit.creditLimit)})`)
+      return
+    }
 
     setProcessing(true)
     try {
@@ -626,6 +795,7 @@ export function PDVModule() {
           sellerId: selectedSellerId || user?.id,
           discount: discountValue,
           paymentMethod: paymentMethod || undefined,
+          installments: paymentMethod === 'CARTAO' ? cardInstallments : undefined,
           obs: obs || null,
           items: cart.map(item => ({
             partId: item.partId.startsWith('avulso') ? null : item.partId,
@@ -640,6 +810,7 @@ export function PDVModule() {
         setLastSale(res.data as SaleData)
         setLastReceived(receivedValue)
         setLastChange(paymentMethod === 'DINHEIRO' ? trocoInfo.troco : 0)
+        setLastInstallments(paymentMethod === 'CARTAO' ? cardInstallments : 1)
         setShowSuccess(true)
         clearCart()
         setPaymentMethod('')
@@ -658,6 +829,268 @@ export function PDVModule() {
   useEffect(() => {
     finalizeRef.current = handleFinalizeSale
   })
+
+  // ---------- Venda em espera (segurar / recuperar) ----------
+  useEffect(() => {
+    if (!officeId) return
+    try {
+      const raw = localStorage.getItem(`kiteos-pdv-espera-${officeId}`)
+      if (raw) setHeldSales(JSON.parse(raw) as HeldSale[])
+    } catch { /* ignora */ }
+  }, [officeId])
+
+  const persistHeld = (list: HeldSale[]) => {
+    setHeldSales(list)
+    try { localStorage.setItem(`kiteos-pdv-espera-${officeId}`, JSON.stringify(list)) } catch { /* ignora */ }
+  }
+
+  const snapshotCurrentSale = (): HeldSale => ({
+    id: `held-${Date.now()}`,
+    at: new Date().toISOString(),
+    label: montarRotuloEspera(selectedClientName || null, new Date()),
+    items: cart,
+    discount,
+    discountType,
+    obs,
+    clientId: selectedClientId,
+    clientName: selectedClientName,
+    sellerId: selectedSellerId,
+  })
+
+  const holdCurrentSale = () => {
+    if (cart.length === 0) return
+    const held = snapshotCurrentSale()
+    persistHeld([...heldSales, held])
+    clearCart()
+    setPaymentMethod('')
+    toast.success(`Venda em espera guardada (${held.label})`)
+  }
+
+  const loadHeldSale = (held: HeldSale) => {
+    let base = heldSales
+    if (cart.length > 0) base = [...base, snapshotCurrentSale()]
+    setCart(held.items)
+    setDiscount(held.discount)
+    setDiscountType(held.discountType)
+    setObs(held.obs)
+    setSelectedClientId(held.clientId)
+    setSelectedClientName(held.clientName)
+    if (held.sellerId) setSelectedSellerId(held.sellerId)
+    setAmountReceived('')
+    persistHeld(base.filter((h) => h.id !== held.id))
+    setShowHeld(false)
+    if (held.clientId) fetchClientCredit(held.clientId)
+    else setClientCredit(null)
+    toast.success('Venda recuperada da espera')
+  }
+
+  const deleteHeldSale = (id: string) => {
+    persistHeld(heldSales.filter((h) => h.id !== id))
+  }
+
+  // ---------- PIX via Mercado Pago (QR + copia e cola) ----------
+  const checkPixStatus = async () => {
+    if (!pixData || pixChecking) return
+    setPixChecking(true)
+    try {
+      const res = await apiFetch(`/api/mercadopago/payment-status?saleId=${pixData.saleId}&refresh=true`)
+      if (res.success && res.data?.status === 'PAGA') {
+        setShowPix(false)
+        setLastSale({ ...pixData.sale, status: 'PAGA', paymentMethod: 'PIX', paidAt: new Date().toISOString() })
+        setLastReceived(0)
+        setLastChange(0)
+        setLastInstallments(1)
+        setShowSuccess(true)
+        setPixData(null)
+        clearCart()
+        setPaymentMethod('')
+        fetchCashRegisterStatus()
+        fetchCatalog()
+        toast.success('PIX aprovado! Venda finalizada.')
+      }
+    } catch {
+      // segue aguardando o próximo ciclo
+    } finally {
+      setPixChecking(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!showPix || !pixData) return
+    const t = setInterval(() => { void checkPixStatus() }, 4000)
+    return () => clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showPix, pixData?.saleId])
+
+  const handleGeneratePix = async () => {
+    if (cart.length === 0 || processing) return
+    if (!cashRegister.isOpen) {
+      toast.error('O caixa está FECHADO! Abra o caixa antes de finalizar vendas.')
+      setShowOpenCashModal(true)
+      return
+    }
+    if (selectedClientId && clientCredit?.creditLimit != null && clientCredit.disponivel != null && totalAmount > clientCredit.disponivel && paymentMethod === '') {
+      toast.error(`Limite de fiado excedido: disponível ${formatCurrency(clientCredit.disponivel)}`)
+      return
+    }
+    setProcessing(true)
+    try {
+      const cfg = await apiFetch(`/api/mercadopago/config?officeId=${officeId}`)
+      if (!(cfg.success && cfg.data?.enabled && cfg.data?.configured)) {
+        toast.error('Mercado Pago da oficina não configurado (Perfil da Oficina → Mercado Pago). Sem isso, finalize como PIX manual.')
+        return
+      }
+      // Cria a venda em aberto; o polling do pagamento baixa para PAGA
+      const saleRes = await apiFetch('/api/sales', {
+        method: 'POST',
+        body: JSON.stringify({
+          officeId,
+          clientId: selectedClientId,
+          sellerId: selectedSellerId || user?.id,
+          discount: discountValue,
+          obs: obs || null,
+          items: cart.map(item => ({
+            partId: item.partId.startsWith('avulso') ? null : item.partId,
+            description: item.description,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+          })),
+        }),
+      })
+      if (!saleRes.success) {
+        toast.error(saleRes.error || 'Erro ao criar a venda do PIX')
+        return
+      }
+      const sale = saleRes.data as SaleData
+      const pixRes = await apiFetch('/api/mercadopago/create-payment', {
+        method: 'POST',
+        body: JSON.stringify({ officeId, saleId: sale.id, paymentMethod: 'PIX' }),
+      })
+      if (!pixRes.success || !pixRes.data?.mpQrCode) {
+        toast.error(pixRes.error || 'Não foi possível gerar o PIX')
+        toast.info(`A venda ${sale.number} ficou em aberto no histórico.`)
+        clearCart()
+        setPaymentMethod('')
+        fetchCashRegisterStatus()
+        fetchCatalog()
+        return
+      }
+      setPixData({
+        saleId: sale.id,
+        number: sale.number,
+        amount: totalAmount,
+        qrCode: pixRes.data.mpQrCode,
+        qrCodeBase64: pixRes.data.mpQrCodeBase64 || null,
+        sale,
+      })
+      setShowPix(true)
+    } catch {
+      toast.error('Erro de conexão ao gerar o PIX')
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  // ---------- Importar itens da OS ----------
+  const fetchOsList = useCallback(async (term: string) => {
+    if (!officeId) return
+    setOsLoading(true)
+    try {
+      const params = new URLSearchParams({ officeId, limit: '20' })
+      if (term.trim()) params.set('search', term.trim())
+      const res = await apiFetch(`/api/service-orders?${params.toString()}`)
+      if (res.success && Array.isArray(res.data)) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        setOsList(res.data.map((os: any) => ({
+          id: os.id,
+          number: os.number,
+          status: os.status || '',
+          clientName: os.client?.name || 'Consumidor',
+          vehicle: [os.vehicle?.plate, os.vehicle?.model].filter(Boolean).join(' · '),
+          total: Array.isArray(os.items)
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            ? os.items.reduce((acc: number, it: any) => acc + Number(it.totalPrice || 0), 0)
+            : 0,
+        })))
+      }
+    } catch {
+      setOsList([])
+    } finally {
+      setOsLoading(false)
+    }
+  }, [officeId])
+
+  const openOsPicker = () => {
+    setShowOsPicker(true)
+    fetchOsList(osSearch)
+  }
+
+  const importFromOs = async (os: OsResumo) => {
+    if (cart.length > 0 && !window.confirm('Substituir a venda atual pelos itens desta OS? (Use "Segurar" para guardar a venda atual)')) return
+    try {
+      const res = await apiFetch(`/api/service-orders/${os.id}`)
+      if (!res.success) {
+        toast.error(res.error || 'Erro ao abrir a OS')
+        return
+      }
+      const detail = res.data
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rawItems: any[] = Array.isArray(detail.items) ? detail.items : []
+      if (rawItems.length === 0) {
+        toast.error('Esta OS não tem itens para importar')
+        return
+      }
+      let semEstoque = 0
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const mapped: CartItem[] = await Promise.all(rawItems.map(async (it: any, idx: number) => {
+        const qty = Number(it.quantity) || 1
+        const price = Number(it.unitPrice) || 0
+        if (it.type === 'PECA' && it.partId) {
+          const partRes = await apiFetch(`/api/parts/${it.partId}`)
+          if (partRes.success && partRes.data) {
+            const part = partRes.data as PartData
+            const unitPrice = price || Number(part.salePrice) || 0
+            return {
+              partId: part.id,
+              description: it.description || part.description,
+              sku: part.sku,
+              quantity: qty,
+              unitPrice,
+              totalPrice: qty * unitPrice,
+              available: Number(part.quantity) || 9999,
+              unit: part.unit || 'UN',
+            }
+          }
+          semEstoque++
+        }
+        return {
+          partId: `avulso-${Date.now()}-${idx}`,
+          description: it.description || 'Item da OS',
+          sku: 'AVULSO',
+          quantity: qty,
+          unitPrice: price,
+          totalPrice: qty * price,
+          available: 9999,
+          unit: 'un',
+        }
+      }))
+      setCart(mapped)
+      setDiscount(0)
+      setDiscountType('VALUE')
+      if (detail.client?.id) {
+        setSelectedClientId(detail.client.id)
+        setSelectedClientName(detail.client.name || '')
+        setClientCredit(null)
+        fetchClientCredit(detail.client.id)
+      }
+      setObs(`Venda referente à OS ${detail.number || os.number}`)
+      setShowOsPicker(false)
+      toast.success(`${mapped.length} ${mapped.length === 1 ? 'item' : 'itens'} da OS ${detail.number || os.number} importados${semEstoque ? ` (${semEstoque} sem baixa de estoque)` : ''}`)
+    } catch {
+      toast.error('Erro de conexão ao importar a OS')
+    }
+  }
+
 
  // =============================================
   // SALE HISTORY
@@ -1156,7 +1589,8 @@ export function PDVModule() {
         {/* Left: Busca + Catálogo */}
         <div className="flex-1 min-w-0 flex flex-col p-4 lg:overflow-y-auto">
           {/* Search bar */}
-          <div className="relative mb-3 shrink-0">
+          <div className="flex gap-2 mb-3 shrink-0">
+          <div className="relative flex-1">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-zinc-400" />
             <Input
               ref={searchInputRef}
@@ -1171,6 +1605,16 @@ export function PDVModule() {
               <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-zinc-500 bg-zinc-100 border border-zinc-200 rounded">F9 pagar</kbd>
               <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-zinc-500 bg-zinc-100 border border-zinc-200 rounded">F2 buscar</kbd>
             </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={openScanner}
+            className="h-12 w-12 shrink-0 rounded-xl border-zinc-300 bg-white hover:border-emerald-400 hover:text-emerald-700"
+            title="Ler código de barras com a câmera"
+          >
+            <Camera className="w-5 h-5" />
+          </Button>
           </div>
 
           {/* Search Results Dropdown */}
@@ -1333,15 +1777,37 @@ export function PDVModule() {
           </div>
 
           <div className="flex-1 lg:overflow-y-auto lg:min-h-0 p-4 space-y-4">
+            {/* Ações rápidas: segurar / em espera / importar OS */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <Button type="button" variant="outline" size="sm" onClick={holdCurrentSale} disabled={cart.length === 0} className="h-8 text-xs gap-1 border-zinc-200 hover:border-amber-300 hover:bg-amber-50" title="Guardar esta venda e atender outro cliente">
+                <Pause className="w-3.5 h-3.5" /> Segurar
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowHeld(true)} className="h-8 text-xs gap-1 border-zinc-200 hover:border-emerald-300 hover:bg-emerald-50" title="Vendas guardadas em espera">
+                <Clock className="w-3.5 h-3.5" /> Em espera
+                {heldSales.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none">{heldSales.length}</span>
+                )}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={openOsPicker} className="h-8 text-xs gap-1 border-zinc-200 hover:border-blue-300 hover:bg-blue-50" title="Importar itens de uma ordem de serviço">
+                <ClipboardList className="w-3.5 h-3.5" /> Importar OS
+              </Button>
+            </div>
             {/* Cliente */}
             {selectedClientId ? (
-              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                <User className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="text-emerald-800 font-medium text-sm flex-1 truncate">{selectedClientName}</span>
-                <button onClick={() => { setSelectedClientId(null); setSelectedClientName('') }} className="text-emerald-400 hover:text-red-500 shrink-0" title="Remover cliente">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <>
+                <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <User className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="text-emerald-800 font-medium text-sm flex-1 truncate">{selectedClientName}</span>
+                  <button onClick={() => { setSelectedClientId(null); setSelectedClientName(''); setClientCredit(null) }} className="text-emerald-400 hover:text-red-500 shrink-0" title="Remover cliente">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {clientCredit?.creditLimit != null && (
+                  <p className={`text-xs -mt-2 ${paymentMethod === '' && clientCredit.disponivel != null && totalAmount > clientCredit.disponivel ? 'text-red-600 font-semibold' : 'text-zinc-500'}`}>
+                    Fiado em aberto: {formatCurrency(clientCredit.emAberto)} · limite {formatCurrency(clientCredit.creditLimit)} · disponível {formatCurrency(clientCredit.disponivel ?? 0)}
+                  </p>
+                )}
+              </>
             ) : (
               <button
                 type="button"
@@ -1564,6 +2030,40 @@ export function PDVModule() {
                 </button>
               </div>
             </div>
+
+            {paymentMethod === 'CARTAO' && (
+              <div className="space-y-1.5 rounded-xl border border-purple-100 bg-white p-3">
+                <Label className="text-xs text-zinc-500 flex items-center gap-1">
+                  <CreditCard className="w-3.5 h-3.5" /> Parcelas no cartão
+                </Label>
+                <select
+                  value={cardInstallments}
+                  onChange={(e) => setCardInstallments(parseInt(e.target.value) || 1)}
+                  className="w-full h-9 rounded-lg bg-white border border-zinc-200 px-2 text-sm font-medium outline-none focus:border-purple-400"
+                >
+                  {Array.from({ length: 12 }, (_, idx) => idx + 1).map((n) => {
+                    const parcelas = calcularParcelas(totalAmount, n)
+                    return (
+                      <option key={n} value={n}>
+                        {n === 1 ? `1x à vista · ${formatCurrency(totalAmount)}` : `${n}x de ${formatCurrency(parcelas[0])}`}
+                      </option>
+                    )
+                  })}
+                </select>
+                <p className="text-[11px] text-zinc-400">A 1ª parcela é paga hoje; as demais viram contas a receber no Financeiro.</p>
+              </div>
+            )}
+
+            {paymentMethod === 'PIX' && (
+              <button
+                type="button"
+                onClick={() => void handleGeneratePix()}
+                disabled={processing || cart.length === 0}
+                className="w-full flex items-center justify-center gap-2 h-10 rounded-xl border-2 border-blue-500 bg-blue-50 text-blue-700 font-bold text-sm hover:bg-blue-100 disabled:opacity-50 transition-colors"
+              >
+                <QrCode className="w-5 h-5" /> Gerar PIX com QR (Mercado Pago)
+              </button>
+            )}
 
             {paymentMethod === 'DINHEIRO' && (
               <div className="space-y-1.5 rounded-xl border border-emerald-100 bg-white p-3">
@@ -1995,6 +2495,7 @@ export function PDVModule() {
               ['Enter', 'Adicionar peça selecionada (ou bipar o código)'],
               ['Esc', 'Limpar a busca'],
               ['F9', 'Finalizar a venda'],
+              ['Câmera', 'Ler código de barras com a webcam (botão ao lado da busca)'],
             ].map(([tecla, acao]) => (
               <div key={tecla} className="flex items-center justify-between gap-3">
                 <span className="text-zinc-600">{acao}</span>
@@ -2031,6 +2532,11 @@ export function PDVModule() {
                   <span>{formatCurrency(lastChange)}</span>
                 </div>
               </div>
+            )}
+            {lastInstallments > 1 && (
+              <p className="w-full mt-3 rounded-xl bg-blue-50 border border-blue-200 p-3 text-sm text-blue-800 font-medium">
+                Cartão em {lastInstallments}x — parcelas lançadas no Financeiro (a 1ª paga hoje).
+              </p>
             )}
             {lastSale && !lastSale.paymentMethod && (
               <p className="w-full mt-3 rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800 font-medium">
@@ -2071,6 +2577,191 @@ export function PDVModule() {
             >
               <ShoppingCart className="w-4 h-4" /> Nova venda
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ============================================= */}
+      {/* VENDA EM ESPERA */}
+      {/* ============================================= */}
+      <Dialog open={showHeld} onOpenChange={setShowHeld}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <Pause className="w-5 h-5 text-amber-600" /> Vendas em espera
+            </DialogTitle>
+            <p className="text-xs text-zinc-500">Segure uma venda para atender outro cliente e recupere quando voltar. Ficam salvas neste navegador.</p>
+          </DialogHeader>
+
+          <div className="max-h-80 overflow-y-auto space-y-2 py-1">
+            {heldSales.length === 0 ? (
+              <p className="text-center py-8 text-sm text-zinc-400">Nenhuma venda em espera.</p>
+            ) : (
+              heldSales.map((held) => {
+                const subHeld = held.items.reduce((acc, it) => acc + it.totalPrice, 0)
+                const totalHeld = Math.max(0, subHeld - calcularDescontoPDV(subHeld, held.discount, held.discountType))
+                return (
+                  <div key={held.id} className="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white p-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-zinc-900 text-sm truncate">{held.label}</p>
+                      <p className="text-xs text-zinc-400">
+                        {new Date(held.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · {held.items.length} {held.items.length === 1 ? 'item' : 'itens'} · <span className="font-semibold text-emerald-700">{formatCurrency(totalHeld)}</span>
+                      </p>
+                    </div>
+                    <Button type="button" size="sm" onClick={() => loadHeldSale(held)} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 shrink-0">
+                      <Play className="w-3.5 h-3.5" /> Recuperar
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => deleteHeldSale(held.id)} className="h-8 w-8 p-0 text-red-400 hover:text-red-600 shrink-0" title="Excluir venda em espera">
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowHeld(false)}>Fechar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ============================================= */}
+      {/* LEITOR DE CÓDIGO DE BARRAS (CÂMERA) */}
+      {/* ============================================= */}
+      <Dialog open={showScanner} onOpenChange={setShowScanner}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <Camera className="w-5 h-5 text-emerald-600" /> Ler código de barras
+            </DialogTitle>
+          </DialogHeader>
+          {scannerError ? (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800">{scannerError}</div>
+          ) : (
+            <video ref={videoRef} autoPlay playsInline muted className="w-full rounded-xl bg-black aspect-[4/3] object-cover" />
+          )}
+          <p className="text-xs text-zinc-500 text-center">Aponte a câmera para o código de barras da peça ou da etiqueta. Assim que ler, o item entra no carrinho.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowScanner(false)}>Cancelar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ============================================= */}
+      {/* PIX MERCADO PAGO (QR + COPIA E COLA) */}
+      {/* ============================================= */}
+      <Dialog open={showPix} onOpenChange={setShowPix}>
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <QrCode className="w-5 h-5 text-blue-600" /> Receber via PIX
+            </DialogTitle>
+          </DialogHeader>
+          {pixData && (
+            <div className="space-y-3 py-1">
+              <div className="text-center">
+                <p className="text-xs text-zinc-500">Venda {pixData.number} · Mercado Pago da oficina</p>
+                <p className="text-3xl font-extrabold text-zinc-900">{formatCurrency(pixData.amount)}</p>
+              </div>
+              {pixData.qrCodeBase64 ? (
+                <img
+                  src={`data:image/png;base64,${pixData.qrCodeBase64}`}
+                  alt="QR Code PIX"
+                  className="w-56 h-56 mx-auto rounded-xl border border-zinc-200 bg-white"
+                />
+              ) : (
+                <p className="text-sm text-zinc-500 text-center">QR Code indisponível — use o copia e cola abaixo.</p>
+              )}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-zinc-600">PIX copia e cola</Label>
+                <div className="flex gap-2">
+                  <Input readOnly value={pixData.qrCode} className="font-mono text-[11px]" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0 gap-1"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(pixData.qrCode)
+                        toast.success('Código PIX copiado')
+                      } catch {
+                        toast.error('Não foi possível copiar automaticamente — selecione o código e copie')
+                      }
+                    }}
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Copiar
+                  </Button>
+                </div>
+              </div>
+              <p className="flex items-center justify-center gap-2 text-sm text-zinc-500">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" /> Aguardando o pagamento do cliente...
+              </p>
+              <p className="text-[11px] text-zinc-400 text-center">Se fechar esta tela, a venda {pixData.number} fica em aberto no histórico.</p>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setShowPix(false)}>Fechar</Button>
+            <Button onClick={() => void checkPixStatus()} disabled={pixChecking} className="bg-blue-600 hover:bg-blue-700 text-white gap-1">
+              {pixChecking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Já paguei — verificar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ============================================= */}
+      {/* IMPORTAR ITENS DA OS */}
+      {/* ============================================= */}
+      <Dialog open={showOsPicker} onOpenChange={setShowOsPicker}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <ClipboardList className="w-5 h-5 text-blue-600" /> Importar itens da OS
+            </DialogTitle>
+            <p className="text-xs text-zinc-500">Os itens e serviços da ordem entram na venda (peças com baixa de estoque).</p>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+              <Input
+                placeholder="Buscar por nº da OS, cliente, placa ou modelo..."
+                value={osSearch}
+                onChange={(e) => { setOsSearch(e.target.value); fetchOsList(e.target.value) }}
+                className="pl-9"
+                autoFocus
+              />
+            </div>
+            <div className="max-h-72 overflow-y-auto space-y-1.5">
+              {osLoading ? (
+                <div className="flex items-center justify-center py-10">
+                  <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+                  <span className="ml-2 text-sm text-zinc-500">Buscando ordens de serviço...</span>
+                </div>
+              ) : osList.length === 0 ? (
+                <p className="text-center py-10 text-sm text-zinc-400">Nenhuma OS encontrada.</p>
+              ) : (
+                osList.map((os) => (
+                  <button
+                    key={os.id}
+                    type="button"
+                    onClick={() => void importFromOs(os)}
+                    className="w-full flex items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-left hover:border-blue-300 hover:bg-blue-50/50 transition-colors"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-zinc-900 text-sm">OS {os.number} <span className="font-normal text-zinc-500">· {os.clientName}</span></p>
+                      <p className="text-xs text-zinc-400 truncate">{os.vehicle || '—'}{os.status ? ` · ${os.status}` : ''}</p>
+                    </div>
+                    <span className="font-bold text-emerald-700 text-sm shrink-0">{os.total > 0 ? formatCurrency(os.total) : '—'}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowOsPicker(false)}>Fechar</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

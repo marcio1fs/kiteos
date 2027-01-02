@@ -170,6 +170,7 @@ model Client {
   city         String?
   state        String?
   zipCode      String?
+  creditLimit  Decimal? @db.Decimal(12, 2) // Limite de fiado (vendas a prazo no PDV); null = sem limite
   deleted      Boolean  @default(false)
   officeId     String
   office       Office   @relation(fields: [officeId], references: [id], onDelete: Restrict)
