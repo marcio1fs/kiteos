@@ -4,6 +4,9 @@ import { db } from '@/lib/db';
 import { Prisma } from '@prisma/client';
 import { requireAuth } from '@/lib/auth';
 import { generateNextNumber } from '@/lib/numbering';
+import { calcularSplitPagamento } from '@/lib/fiscal/split-payment';
+import { calcularIbsCbsIsItens } from '@/lib/fiscal/venda-fiscal';
+import { round2 } from '@/lib/fiscal/reforma-tributaria';
 
 // GET /api/sales - List sales
 export async function GET(request: NextRequest) {
@@ -207,6 +210,31 @@ export async function POST(request: NextRequest) {
     // Determine status based on payment method
     const status = paymentMethod ? 'PAGA' : 'ABERTA';
 
+    // Split payment (Fase 2): IBS/CBS/IS da venda e líquido na liquidação.
+    // A tela do PDV usa esta rota — o cálculo precisa existir aqui também.
+    const competenciaVenda = new Date();
+    let valorIbsCbsIsVenda = 0;
+    if (paymentMethod) {
+      valorIbsCbsIsVenda = await calcularIbsCbsIsItens(
+        officeId,
+        processedItems.map((i) => ({ partId: i.partId, valorTotal: i.totalPrice })),
+        competenciaVenda,
+      );
+      if (subtotal > 0 && discount > 0) {
+        valorIbsCbsIsVenda = round2(valorIbsCbsIsVenda * (totalAmount / subtotal));
+      }
+    }
+    const clienteVenda = clientId
+      ? await db.client.findFirst({ where: { id: clientId, officeId }, select: { cpfCnpj: true } })
+      : null;
+    const split = calcularSplitPagamento({
+      valorTotal: totalAmount,
+      valorIbsCbsIs: valorIbsCbsIsVenda,
+      metodoPagamento: paymentMethod || null,
+      documentoCliente: clienteVenda?.cpfCnpj || null,
+      competencia: competenciaVenda,
+    });
+
     // Fetch active cash session for current seller
     const activeCashSession = await db.cashSession.findFirst({
       where: {
@@ -225,6 +253,8 @@ export async function POST(request: NextRequest) {
           discount,
           totalAmount,
           paymentMethod: paymentMethod || null,
+          valorSplit: split.valorSplit,
+          valorLiquido: paymentMethod ? split.valorLiquido : null,
           paidAt: paymentMethod ? new Date() : null,
           obs: obs || null,
           clientId: clientId || null,
@@ -305,6 +335,8 @@ export async function POST(request: NextRequest) {
             dueDate: new Date(),
             paymentDate: new Date(),
             paymentMethod,
+            valorSplit: split.valorSplit,
+            valorLiquido: split.valorLiquido,
             reference: finalNumber,
             saleId: newSale.id,
             officeId,

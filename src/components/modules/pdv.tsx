@@ -44,6 +44,14 @@ import {
   ChevronRight,
   Printer,
   FileText,
+  Wallet,
+  Keyboard,
+  Percent,
+  Eraser,
+  UserPlus,
+  CircleDollarSign,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react'
 
 // =============================================
@@ -93,6 +101,8 @@ interface SaleData {
   status: string
   discount: number
   totalAmount: number
+  valorSplit?: number | null
+  valorLiquido?: number | null
   paymentMethod?: string | null
   paidAt?: string | null
   obs?: string | null
@@ -133,6 +143,8 @@ const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
 }
 
 import { printReport, buildReportHeader, fmtCurrency, fmtDate } from '@/lib/print-utils'
+import { toast } from 'sonner'
+import { calcularDescontoPDV, calcularTroco, rotuloPagamento } from '@/lib/pdv/pdv-helpers'
 import { PdvReceipt } from '@/components/modules/pdv-receipt'
 import { ClientInvoiceDoc, type ClientInvoiceData } from '@/components/modules/client-invoice-doc'
 
@@ -158,6 +170,7 @@ export function PDVModule() {
   const [loadingParts, setLoadingParts] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState<number>(-1)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const finalizeRef = useRef<(() => void) | null>(null)
 
   // Client search
   const [clientSearch, setClientSearch] = useState('')
@@ -184,8 +197,7 @@ export function PDVModule() {
     }
   }, [user?.id, selectedSellerId])
 
-  // Payment
-  const [showPayment, setShowPayment] = useState(false)
+  // Payment (inline no painel da venda — sem modal)
   const [paymentMethod, setPaymentMethod] = useState<string>('')
   const [processing, setProcessing] = useState(false)
 
@@ -198,6 +210,21 @@ export function PDVModule() {
   // Receipt modal
   const [showReceipt, setShowReceipt] = useState(false)
   const [receiptSale, setReceiptSale] = useState<SaleData | null>(null)
+
+  // Repaginada PDV: troco, item avulso, sucesso pós-venda, filtros do histórico
+  const [amountReceived, setAmountReceived] = useState('')
+  const [showManualItem, setShowManualItem] = useState(false)
+  const [manualDesc, setManualDesc] = useState('')
+  const [manualQty, setManualQty] = useState('1')
+  const [manualPrice, setManualPrice] = useState('')
+  const [showShortcuts, setShowShortcuts] = useState(false)
+  const [showSuccess, setShowSuccess] = useState(false)
+  const [lastSale, setLastSale] = useState<SaleData | null>(null)
+  const [lastReceived, setLastReceived] = useState(0)
+  const [lastChange, setLastChange] = useState(0)
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyStatus, setHistoryStatus] = useState('')
+  const [clock, setClock] = useState('')
 
   // Client Invoice modal
   const [showClientInvoice, setShowClientInvoice] = useState(false)
@@ -243,6 +270,14 @@ export function PDVModule() {
     fetchCashRegisterStatus()
   }, [fetchCashRegisterStatus])
 
+  // Relógio do cabeçalho (atualiza a cada 20s p/ não repintar a tela toda)
+  useEffect(() => {
+    const tick = () => setClock(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))
+    tick()
+    const t = setInterval(tick, 20000)
+    return () => clearInterval(t)
+  }, [])
+
   // Search debounce
   const searchTimeout = useRef<NodeJS.Timeout | null>(null)
 
@@ -252,7 +287,7 @@ export function PDVModule() {
   const fetchCatalog = useCallback(async () => {
     if (!officeId) return
     try {
-      const params = new URLSearchParams({ officeId, limit: '12' })
+      const params = new URLSearchParams({ officeId, limit: '24' })
       const res = await apiFetch(`/api/parts?${params.toString()}`)
       if (res.success && Array.isArray(res.data)) {
         setCatalogParts(res.data.filter((p: PartData) => p.quantity > 0 && !p.deleted))
@@ -273,6 +308,10 @@ export function PDVModule() {
         e.preventDefault()
         searchInputRef.current?.focus()
         searchInputRef.current?.select()
+      }
+      if (e.key === 'F9') {
+        e.preventDefault()
+        finalizeRef.current?.()
       }
     }
     window.addEventListener('keydown', handleGlobalKeyDown)
@@ -414,13 +453,53 @@ export function PDVModule() {
     setDiscount(0)
     setDiscountType('VALUE')
     setObs('')
+    setAmountReceived('')
     setSelectedClientId(null)
     setSelectedClientName('')
   }
 
+  // Preço unitário editável direto no carrinho (ex.: negociação no balcão)
+  const updateUnitPrice = (partId: string, newPrice: number) => {
+    const price = Math.max(0, newPrice || 0)
+    setCart(prev => prev.map(item =>
+      item.partId === partId
+        ? { ...item, unitPrice: price, totalPrice: item.quantity * price }
+        : item
+    ))
+  }
+
+  // Item avulso: serviço/produto sem peça no estoque (partId null na API)
+  const addManualItem = () => {
+    const desc = manualDesc.trim()
+    const qty = parseFloat(manualQty.replace(',', '.')) || 0
+    const price = parseFloat(manualPrice.replace(',', '.')) || 0
+    if (!desc || qty <= 0) {
+      toast.error('Informe a descrição e uma quantidade válida')
+      return
+    }
+    setCart(prev => [...prev, {
+      partId: `avulso-${Date.now()}`,
+      description: desc,
+      sku: 'AVULSO',
+      quantity: qty,
+      unitPrice: price,
+      totalPrice: qty * price,
+      available: 9999,
+      unit: 'un',
+    }])
+    setManualDesc('')
+    setManualQty('1')
+    setManualPrice('')
+    setShowManualItem(false)
+    toast.success('Item avulso adicionado à venda')
+  }
+
   const subtotal = cart.reduce((sum, item) => sum + item.totalPrice, 0)
-  const discountValue = discountType === 'PERCENT' ? (subtotal * discount) / 100 : discount
+  const totalUnits = cart.reduce((sum, item) => sum + item.quantity, 0)
+  const discountValue = calcularDescontoPDV(subtotal, discount, discountType)
   const totalAmount = Math.max(0, subtotal - discountValue)
+  const receivedValue = parseFloat(amountReceived.replace(',', '.')) || 0
+  const trocoInfo = calcularTroco(totalAmount, receivedValue)
 
   // =============================================
   // CLIENT PICKER
@@ -462,10 +541,10 @@ export function PDVModule() {
         setCashObsInput('')
         fetchCashRegisterStatus()
       } else {
-        alert(res.error || 'Erro ao abrir caixa')
+        toast.error(res.error || 'Erro ao abrir caixa')
       }
     } catch {
-      alert('Erro de conexão ao abrir caixa')
+      toast.error('Erro de conexão ao abrir caixa')
     }
   }
 
@@ -484,18 +563,18 @@ export function PDVModule() {
         setShowCloseCashModal(false)
         setCashObsInput('')
         fetchCashRegisterStatus()
-        alert(`Caixa fechado com sucesso! Saldo Contado: ${formatCurrency(parseFloat(countedCashInput) || 0)}`)
+        toast.success(`Caixa fechado! Saldo contado: ${formatCurrency(parseFloat(countedCashInput) || 0)}`)
       } else {
-        alert(res.error || 'Erro ao fechar caixa')
+        toast.error(res.error || 'Erro ao fechar caixa')
       }
     } catch {
-      alert('Erro de conexão ao fechar caixa')
+      toast.error('Erro de conexão ao fechar caixa')
     }
   }
 
   const handleCreateMovement = async () => {
     if (!movementAmountInput || parseFloat(movementAmountInput) <= 0) {
-      alert('Informe um valor válido')
+      toast.error('Informe um valor válido')
       return
     }
     try {
@@ -515,10 +594,10 @@ export function PDVModule() {
         setMovementDescInput('')
         fetchCashRegisterStatus()
       } else {
-        alert(res.error || 'Erro ao registrar movimentação')
+        toast.error(res.error || 'Erro ao registrar movimentação')
       }
     } catch {
-      alert('Erro de conexão ao registrar movimentação')
+      toast.error('Erro de conexão ao registrar movimentação')
     }
   }
 
@@ -526,11 +605,14 @@ export function PDVModule() {
   // FINALIZE SALE
   // =============================================
   const handleFinalizeSale = async () => {
-    if (!paymentMethod || cart.length === 0) return
+    if (cart.length === 0 || processing) return
     if (!cashRegister.isOpen) {
-      alert('O Caixa está FECHADO! Por favor, abra o caixa antes de finalizar vendas.')
-      setShowPayment(false)
+      toast.error('O caixa está FECHADO! Abra o caixa antes de finalizar vendas.')
       setShowOpenCashModal(true)
+      return
+    }
+    if (paymentMethod === 'DINHEIRO' && receivedValue > 0 && receivedValue < totalAmount) {
+      toast.error(`Valor recebido (${formatCurrency(receivedValue)}) é menor que o total (${formatCurrency(totalAmount)})`)
       return
     }
 
@@ -543,10 +625,10 @@ export function PDVModule() {
           clientId: selectedClientId,
           sellerId: selectedSellerId || user?.id,
           discount: discountValue,
-          paymentMethod,
+          paymentMethod: paymentMethod || undefined,
           obs: obs || null,
           items: cart.map(item => ({
-            partId: item.partId,
+            partId: item.partId.startsWith('avulso') ? null : item.partId,
             description: item.description,
             quantity: item.quantity,
             unitPrice: item.unitPrice,
@@ -555,36 +637,53 @@ export function PDVModule() {
       })
 
       if (res.success) {
-        alert(`Venda ${res.data.number} finalizada com sucesso!`)
+        setLastSale(res.data as SaleData)
+        setLastReceived(receivedValue)
+        setLastChange(paymentMethod === 'DINHEIRO' ? trocoInfo.troco : 0)
+        setShowSuccess(true)
         clearCart()
-        setShowPayment(false)
         setPaymentMethod('')
         fetchCashRegisterStatus()
+        fetchCatalog()
       } else {
-        alert(res.error || 'Erro ao finalizar venda')
+        toast.error(res.error || 'Erro ao finalizar venda')
       }
     } catch {
-      alert('Erro de conexão com o servidor')
+      toast.error('Erro de conexão com o servidor')
     } finally {
       setProcessing(false)
     }
   }
 
-  // =============================================
+  useEffect(() => {
+    finalizeRef.current = handleFinalizeSale
+  })
+
+ // =============================================
   // SALE HISTORY
   // =============================================
   const fetchSales = useCallback(async () => {
     if (!officeId) return
     setLoadingSales(true)
     try {
-      const res = await apiFetch(`/api/sales?officeId=${officeId}&limit=50`)
+      const params = new URLSearchParams({ officeId, limit: '100' })
+      if (historyStatus) params.set('status', historyStatus)
+      if (historySearch.trim()) params.set('search', historySearch.trim())
+      const res = await apiFetch(`/api/sales?${params.toString()}`)
       if (res.success) setSales(res.data)
     } catch {
       // silently handle
     } finally {
       setLoadingSales(false)
     }
-  }, [officeId])
+  }, [officeId, historySearch, historyStatus])
+
+  // Refiltra o histórico (com debounce) ao digitar/escolher status
+  useEffect(() => {
+    if (!showHistory) return
+    const t = setTimeout(() => fetchSales(), 300)
+    return () => clearTimeout(t)
+  }, [fetchSales, showHistory])
 
   const fetchSaleDetail = async (id: string) => {
     try {
@@ -606,10 +705,10 @@ export function PDVModule() {
         fetchSales()
         setSelectedSale(null)
       } else {
-        alert(res.error || 'Erro ao cancelar venda')
+        toast.error(res.error || 'Erro ao cancelar venda')
       }
     } catch {
-      alert('Erro de conexão')
+      toast.error('Erro de conexão')
     }
   }
 
@@ -625,10 +724,10 @@ export function PDVModule() {
           setSelectedSale(res.data)
         }
       } else {
-        alert(res.error || 'Erro ao registrar pagamento')
+        toast.error(res.error || 'Erro ao registrar pagamento')
       }
     } catch {
-      alert('Erro de conexão')
+      toast.error('Erro de conexão')
     }
   }
 
@@ -659,16 +758,21 @@ export function PDVModule() {
           setShowClientInvoice(true)
         }
       } else {
-        alert(res.error || 'Erro ao emitir nota fiscal')
+        toast.error(res.error || 'Erro ao emitir nota fiscal')
       }
     } catch {
-      alert('Erro de conexão ao emitir nota fiscal')
+      toast.error('Erro de conexão ao emitir nota fiscal')
     } finally {
       setGeneratingNF(false)
     }
   }
 
-  // =============================================
+   // Totais do histórico (sobre a página carregada)
+  const historySumPagas = sales.filter((s) => s.status === 'PAGA').reduce((acc, s) => acc + Number(s.totalAmount || 0), 0)
+  const historyAbertas = sales.filter((s) => s.status === 'ABERTA')
+  const historySumAbertas = historyAbertas.reduce((acc, s) => acc + Number(s.totalAmount || 0), 0)
+
+ // =============================================
   // HISTORY VIEW
   // =============================================
   if (showHistory) {
@@ -686,6 +790,59 @@ export function PDVModule() {
             <Receipt className="w-3.5 h-3.5" /> Atualizar
           </Button>
         </div>
+
+        {/* KPIs do histórico */}
+        <div className="grid grid-cols-3 gap-3">
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className="text-lg font-bold text-emerald-700 truncate">{formatCurrency(historySumPagas)}</p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Vendido (pagas)</p>
+            </CardContent>
+          </Card>
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className="text-lg font-bold text-amber-700 truncate">{formatCurrency(historySumAbertas)}</p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Em aberto · {historyAbertas.length}</p>
+            </CardContent>
+          </Card>
+          <Card className="border-zinc-200/60">
+            <CardContent className="pt-3 pb-2.5 text-center">
+              <p className="text-lg font-bold text-zinc-900">{sales.length}</p>
+              <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Vendas na tela</p>
+            </CardContent>
+          </Card>
+        </div>
+
+        {!selectedSale && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+              <Input
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Buscar por nº da venda, cliente, vendedor ou observação..."
+                className="pl-9"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              {([
+                ['', 'Todas'],
+                ['ABERTA', 'Abertas'],
+                ['PAGA', 'Pagas'],
+                ['CANCELADA', 'Canceladas'],
+              ] as const).map(([valor, rotulo]) => (
+                <button
+                  key={valor || 'todas'}
+                  type="button"
+                  onClick={() => setHistoryStatus(valor)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${historyStatus === valor ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-600 border-zinc-200 hover:border-emerald-300'}`}
+                >
+                  {rotulo}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {selectedSale ? (
           <Card className="border-zinc-200/60">
@@ -745,7 +902,7 @@ export function PDVModule() {
                   {selectedSale.paymentMethod && (
                     <div className="flex justify-between text-sm">
                       <span className="text-zinc-500">Pagamento</span>
-                      <span>{selectedSale.paymentMethod}</span>
+                      <span>{rotuloPagamento(selectedSale.paymentMethod)}</span>
                     </div>
                   )}
                 </div>
@@ -850,7 +1007,7 @@ export function PDVModule() {
                             {STATUS_CONFIG[sale.status]?.label || sale.status}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-zinc-600">{sale.paymentMethod || '—'}</TableCell>
+                        <TableCell className="text-zinc-600">{rotuloPagamento(sale.paymentMethod)}</TableCell>
                         <TableCell className="text-right font-medium text-emerald-700">{formatCurrency(sale.totalAmount)}</TableCell>
                         <TableCell className="text-zinc-500 text-sm">{formatDate(sale.createdAt)}</TableCell>
                         <TableCell className="text-right">
@@ -917,120 +1074,108 @@ export function PDVModule() {
   return (
     <div className="h-screen flex flex-col bg-zinc-50 overflow-hidden">
       {/* Top Bar */}
-      <div className="bg-white border-b border-zinc-200 px-4 py-2.5 flex items-center justify-between shrink-0 flex-wrap gap-2">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <ShoppingCart className="w-5 h-5 text-emerald-600" />
-            <h1 className="text-lg font-bold text-zinc-900">PDV</h1>
+      <div className="bg-zinc-900 text-white px-4 py-2.5 flex items-center justify-between shrink-0 flex-wrap gap-2">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0">
+              <ShoppingCart className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div className="leading-tight">
+              <h1 className="font-bold text-base">PDV</h1>
+              <p className="text-[11px] text-zinc-400">Frente de caixa{clock ? ` · ${clock}` : ''}</p>
+            </div>
           </div>
 
-          {/* Seller / Operator Badge / Selector */}
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-100 border border-zinc-200 text-xs font-semibold text-zinc-700">
-            <User className="w-3.5 h-3.5 text-zinc-500" />
-            <span className="text-zinc-500">Vendedor:</span>
-            {employees.length > 0 ? (
-              <select
-                value={selectedSellerId || user?.id || ''}
-                onChange={(e) => setSelectedSellerId(e.target.value)}
-                className="bg-transparent font-semibold text-zinc-800 border-none outline-none cursor-pointer py-0 text-xs"
-              >
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span>{user?.name || 'Operador'}</span>
-            )}
-          </div>
-
-          {/* Cash Register Status Badge & Quick Controls */}
-          {cashRegister.isOpen ? (
+          {/* Status do caixa */}
+          {loadingCashRegister ? (
+            <span className="flex items-center gap-1.5 text-xs text-zinc-400">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Caixa...
+            </span>
+          ) : cashRegister.isOpen ? (
             <div className="flex items-center gap-2">
-              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-300 font-semibold text-xs gap-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                Caixa Aberto
+              <Badge variant="outline" className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 font-semibold text-xs gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Caixa aberto
               </Badge>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => { setMovementType('SANGRIA'); setShowMovementModal(true) }}
-                className="h-7 text-xs border-amber-200 text-amber-800 hover:bg-amber-50"
+                className="h-7 text-xs bg-transparent border-zinc-700 text-zinc-200 hover:bg-zinc-800 hover:text-white gap-1"
               >
-                Sangria / Aporte
+                <Wallet className="w-3.5 h-3.5" /> Sangria / Aporte
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setShowCloseCashModal(true)}
-                className="h-7 text-xs border-red-200 text-red-700 hover:bg-red-50"
+                className="h-7 text-xs bg-transparent border-zinc-700 text-zinc-200 hover:bg-zinc-800 hover:text-white"
               >
-                Fechar Caixa
+                Fechar caixa
               </Button>
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <Badge variant="outline" className="bg-red-50 text-red-700 border-red-300 font-semibold text-xs gap-1">
-                <span className="w-2 h-2 rounded-full bg-red-500"></span>
-                Caixa Fechado
+              <Badge variant="outline" className="bg-red-500/15 text-red-300 border-red-500/30 font-semibold text-xs gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-400"></span>
+                Caixa fechado
               </Badge>
               <Button
                 size="sm"
                 onClick={() => setShowOpenCashModal(true)}
-                className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                className="h-7 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
               >
-                Abrir Caixa
+                Abrir caixa
               </Button>
             </div>
           )}
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Client indicator */}
-          {selectedClientId ? (
-            <div className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-sm">
-              <User className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="text-emerald-800 font-medium">{selectedClientName}</span>
-              <button onClick={() => { setSelectedClientId(null); setSelectedClientName('') }} className="ml-1 text-emerald-400 hover:text-red-500">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : (
-            <Button variant="outline" size="sm" onClick={() => setShowClientPicker(true)} className="gap-1 text-zinc-500">
-              <User className="w-3.5 h-3.5" /> Cliente
-            </Button>
-          )}
-          <Button variant="outline" size="sm" onClick={() => { setShowHistory(true); fetchSales() }} className="gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setShowShortcuts(true)}
+            className="gap-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800"
+            title="Atalhos de teclado"
+          >
+            <Keyboard className="w-4 h-4" /> <span className="hidden sm:inline">Atalhos</span>
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => { setShowHistory(true); fetchSales() }}
+            className="gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700"
+          >
             <Receipt className="w-3.5 h-3.5" /> Histórico
           </Button>
         </div>
       </div>
 
-      {/* Main Content - Split layout */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left: Product Search & Grid */}
-        <div className="flex-1 flex flex-col p-4 overflow-hidden">
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden min-h-0">
+        {/* Left: Busca + Catálogo */}
+        <div className="flex-1 min-w-0 flex flex-col p-4 lg:overflow-y-auto">
           {/* Search bar */}
-          <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+          <div className="relative mb-3 shrink-0">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-zinc-400" />
             <Input
               ref={searchInputRef}
-              placeholder="Buscar peça por nome, SKU, código de barras ou localização... (Pressione F2)"
+              placeholder="Buscar peça por nome, SKU ou código de barras..."
               value={searchTerm}
               onChange={(e) => handleSearchChange(e.target.value)}
               onKeyDown={handleSearchKeyDown}
-              className="pl-9 pr-16 h-11 text-base border-zinc-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 shadow-sm"
+              className="pl-11 pr-24 h-12 text-base rounded-xl border-zinc-300 focus:border-emerald-500 focus:ring-emerald-500 shadow-sm bg-white"
               autoFocus
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-zinc-500 bg-zinc-100 border border-zinc-200 rounded">F2</kbd>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-zinc-500 bg-zinc-100 border border-zinc-200 rounded">F9 pagar</kbd>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-zinc-500 bg-zinc-100 border border-zinc-200 rounded">F2 buscar</kbd>
             </div>
           </div>
 
           {/* Search Results Dropdown */}
           {searchTerm && (
-            <div className="mb-4 max-h-80 overflow-y-auto rounded-xl border border-emerald-100 bg-white shadow-xl flex flex-col divide-y divide-zinc-100">
+            <div className="mb-4 max-h-96 overflow-y-auto rounded-xl border border-emerald-200 bg-white shadow-lg flex flex-col divide-y divide-zinc-100 shrink-0">
               {loadingParts ? (
                 <div className="flex items-center justify-center py-8">
                   <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
@@ -1103,315 +1248,371 @@ export function PDVModule() {
             </div>
           )}
 
-          {/* Cart Items or Quick Catalog */}
-          <div className="flex-1 overflow-y-auto">
-            {cart.length === 0 && !searchTerm ? (
-              <div className="flex flex-col h-full">
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5 text-emerald-600" /> Catálogo Rápido · Peças em Estoque
-                  </span>
-                  <span className="text-xs text-zinc-400">Clique para adicionar ao carrinho</span>
+          {/* Catálogo rápido (sempre visível, mesmo com itens no carrinho) */}
+          {!searchTerm && (
+            <div className="flex flex-col min-h-0">
+              <div className="mb-3 flex items-center justify-between gap-2 flex-wrap shrink-0">
+                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-emerald-600" /> Catálogo rápido · Peças em estoque
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-zinc-400 hidden md:inline">Clique para adicionar</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setShowManualItem(true)} className="h-7 text-xs gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50">
+                    <Plus className="w-3.5 h-3.5" /> Item avulso
+                  </Button>
                 </div>
-                {catalogParts.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center flex-1 text-zinc-300">
-                    <ShoppingCart className="w-16 h-16 mb-3 text-zinc-200" />
-                    <p className="text-base font-medium text-zinc-400">Carrinho vazio</p>
-                    <p className="text-xs text-zinc-400">Digite no campo acima para pesquisar peças</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 pb-2">
-                    {catalogParts.map((part) => (
+              </div>
+              {catalogParts.length === 0 ? (
+                <div className="flex flex-col items-center justify-center flex-1 py-14 text-zinc-300">
+                  <ShoppingCart className="w-14 h-14 mb-3 text-zinc-200" />
+                  <p className="text-sm font-medium text-zinc-400">Nenhuma peça em estoque</p>
+                  <p className="text-xs text-zinc-400 mb-3">Cadastre peças no Estoque ou venda um item avulso</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setShowManualItem(true)} className="gap-1 text-emerald-700 border-emerald-200 hover:bg-emerald-50">
+                    <Plus className="w-4 h-4" /> Adicionar item avulso
+                  </Button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 pb-2 content-start">
+                  {catalogParts.map((part) => {
+                    const inCartQty = cart.find((i) => i.partId === part.id)?.quantity || 0
+                    const isLowStock = part.quantity <= (part.minQuantity || 0)
+                    return (
                       <button
                         key={part.id}
                         onClick={() => addToCart(part)}
-                        className="flex flex-col justify-between p-3 rounded-xl border border-zinc-200/80 bg-white hover:border-emerald-300 hover:shadow-md transition-all text-left group"
+                        className="relative flex flex-col justify-between p-3 rounded-xl border border-zinc-200/80 bg-white hover:border-emerald-300 hover:shadow-md hover:-translate-y-0.5 transition-all text-left group min-h-[104px]"
                       >
+                        {inCartQty > 0 && (
+                          <span className="absolute -top-1.5 -right-1.5 z-10 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow">
+                            ×{inCartQty} no carrinho
+                          </span>
+                        )}
                         <div>
-                          <div className="flex items-center justify-between mb-1">
+                          <div className="flex items-center justify-between mb-1.5 gap-1">
                             <Badge variant="outline" className="font-mono text-[9px] px-1 py-0 text-zinc-500 border-zinc-200">
                               {part.sku}
                             </Badge>
-                            <span className="text-[10px] text-zinc-400">Disp: {part.quantity} {part.unit}</span>
+                            <span className={`text-[10px] font-medium ${isLowStock ? 'text-amber-600' : 'text-zinc-400'}`}>
+                              {isLowStock ? `Baixo: ${part.quantity}` : `Disp: ${part.quantity}`} {part.unit}
+                            </span>
                           </div>
-                          <p className="font-medium text-zinc-900 text-xs line-clamp-2 group-hover:text-emerald-700 transition-colors">
+                          <p className="font-medium text-zinc-900 text-xs leading-snug line-clamp-2 group-hover:text-emerald-700 transition-colors">
                             {part.description}
                           </p>
                         </div>
                         <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100">
                           <span className="font-bold text-emerald-700 text-sm">{formatCurrency(part.salePrice)}</span>
-                          <span className="w-6 h-6 rounded-full bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center transition-colors">
+                          <span className="w-6 h-6 rounded-full bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
                             <Plus className="w-3.5 h-3.5" />
                           </span>
                         </div>
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : cart.length === 0 && searchTerm ? null : (
-              <div className="space-y-2">
-                {cart.map((item) => (
-                  <Card key={item.partId} className="border-zinc-200/60 shadow-sm">
-                    <CardContent className="p-3">
-                      <div className="flex items-center gap-3">
-                        <div className="flex-1 min-w-0">
-                          <p className="font-medium text-zinc-900 truncate">{item.description}</p>
-                          <p className="text-xs text-zinc-500">SKU: {item.sku} · {formatCurrency(item.unitPrice)}/{item.unit}</p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 w-7 p-0"
-                            onClick={() => updateQuantity(item.partId, item.quantity - 1)}
-                          >
-                            <Minus className="w-3 h-3" />
-                          </Button>
-                          <Input
-                            type="number"
-                            value={item.quantity}
-                            onChange={(e) => updateQuantity(item.partId, parseInt(e.target.value) || 0)}
-                            className="w-14 h-7 text-center text-sm p-0"
-                            min={1}
-                            max={item.available}
-                          />
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 w-7 p-0"
-                            onClick={() => updateQuantity(item.partId, item.quantity + 1)}
-                          >
-                            <Plus className="w-3 h-3" />
-                          </Button>
-                        </div>
-                        <div className="w-24 text-right shrink-0">
-                          <p className="font-bold text-zinc-900">{formatCurrency(item.totalPrice)}</p>
-                          <p className="text-[10px] text-zinc-400">Disp: {item.available}</p>
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 w-7 p-0 text-red-400 hover:text-red-600 shrink-0"
-                          onClick={() => removeFromCart(item.partId)}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-          </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Right: Summary Panel */}
-        <div className="w-80 border-l border-zinc-200 bg-white flex flex-col shrink-0">
-          <div className="p-4 border-b border-zinc-100">
+        {/* Right: Venda atual (itens + desconto + pagamento inline) */}
+        <div className="w-full lg:w-[400px] shrink-0 border-t lg:border-t-0 lg:border-l border-zinc-200 bg-white flex flex-col lg:overflow-hidden">
+          <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between shrink-0">
             <h2 className="font-semibold text-zinc-900 flex items-center gap-2">
-              <Tag className="w-4 h-4 text-emerald-600" />
-              Resumo da Venda
+              <Receipt className="w-4 h-4 text-emerald-600" />
+              Venda atual
+              {cart.length > 0 && (
+                <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">
+                  {totalUnits} {totalUnits === 1 ? 'item' : 'itens'}
+                </Badge>
+              )}
             </h2>
+            <Button variant="ghost" size="sm" onClick={clearCart} disabled={cart.length === 0} className="h-7 text-xs text-zinc-500 hover:text-red-600 gap-1">
+              <Eraser className="w-3.5 h-3.5" /> Limpar
+            </Button>
           </div>
 
-          <div className="flex-1 p-4 space-y-4 overflow-y-auto">
-            {/* Items count */}
-            <div className="flex justify-between text-sm">
-              <span className="text-zinc-500">Itens no carrinho</span>
-              <span className="font-medium text-zinc-900">{cart.length}</span>
+          <div className="flex-1 lg:overflow-y-auto lg:min-h-0 p-4 space-y-4">
+            {/* Cliente */}
+            {selectedClientId ? (
+              <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                <User className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="text-emerald-800 font-medium text-sm flex-1 truncate">{selectedClientName}</span>
+                <button onClick={() => { setSelectedClientId(null); setSelectedClientName('') }} className="text-emerald-400 hover:text-red-500 shrink-0" title="Remover cliente">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowClientPicker(true)}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-zinc-300 text-sm text-zinc-500 hover:border-emerald-400 hover:text-emerald-700 hover:bg-emerald-50/50 transition-colors"
+              >
+                <UserPlus className="w-4 h-4" /> Adicionar cliente (opcional)
+              </button>
+            )}
+
+            {/* Vendedor */}
+            <div className="flex items-center gap-2">
+              <Label className="text-xs text-zinc-500 shrink-0 flex items-center gap-1">
+                <User className="w-3.5 h-3.5" /> Vendedor
+              </Label>
+              {employees.length > 0 ? (
+                <select
+                  value={selectedSellerId || user?.id || ''}
+                  onChange={(e) => setSelectedSellerId(e.target.value)}
+                  className="flex-1 min-w-0 h-9 rounded-lg bg-zinc-50 border border-zinc-200 px-2 text-sm font-medium text-zinc-800 outline-none cursor-pointer focus:border-emerald-500"
+                >
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>{emp.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-sm font-medium text-zinc-800 truncate">{user?.name || 'Operador'}</span>
+              )}
             </div>
 
-            {/* Subtotal */}
-            <div className="flex justify-between text-sm">
-              <span className="text-zinc-500">Subtotal</span>
-              <span className="font-medium text-zinc-900">{formatCurrency(subtotal)}</span>
+            {/* Itens do carrinho */}
+            <div className="space-y-2">
+              <Label className="text-xs text-zinc-500">Itens da venda</Label>
+              {cart.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-8 rounded-xl border border-dashed border-zinc-200 text-zinc-300">
+                  <ShoppingCart className="w-8 h-8 mb-1.5 text-zinc-200" />
+                  <p className="text-xs text-zinc-400">Carrinho vazio — busque uma peça ou use o catálogo</p>
+                </div>
+              ) : (
+                cart.map((item) => (
+                  <div key={item.partId} className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-2.5">
+                    <div className="flex items-start gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium text-zinc-900 text-sm truncate">{item.description}</p>
+                        <p className="text-[11px] text-zinc-400">
+                          {item.sku === 'AVULSO' ? 'Item avulso' : `SKU ${item.sku}`}
+                          {item.available < 9000 ? ` · disp: ${item.available}` : ''}
+                        </p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 w-6 p-0 text-red-400 hover:text-red-600 shrink-0"
+                        onClick={() => removeFromCart(item.partId)}
+                        title="Remover item"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                    <div className="flex items-end justify-between gap-2 mt-2">
+                      <div className="flex items-center gap-1">
+                        <Button variant="outline" size="sm" className="h-7 w-7 p-0 bg-white" onClick={() => updateQuantity(item.partId, item.quantity - 1)}>
+                          <Minus className="w-3 h-3" />
+                        </Button>
+                        <Input
+                          type="number"
+                          value={item.quantity}
+                          onChange={(e) => updateQuantity(item.partId, parseFloat(e.target.value) || 0)}
+                          className="w-12 h-7 text-center text-sm p-0 bg-white"
+                          min={0}
+                          max={item.available}
+                          step="any"
+                        />
+                        <Button variant="outline" size="sm" className="h-7 w-7 p-0 bg-white" onClick={() => updateQuantity(item.partId, item.quantity + 1)}>
+                          <Plus className="w-3 h-3" />
+                        </Button>
+                      </div>
+                      <div className="flex items-center gap-1 text-[11px] text-zinc-400">
+                        <span>R$</span>
+                        <Input
+                          type="number"
+                          value={item.unitPrice}
+                          step="0.01"
+                          min={0}
+                          onChange={(e) => updateUnitPrice(item.partId, parseFloat(e.target.value) || 0)}
+                          className="w-[74px] h-7 text-right text-sm p-0 bg-white"
+                          title="Preço unitário (editável)"
+                        />
+                      </div>
+                      <p className="font-bold text-zinc-900 text-sm w-[84px] text-right shrink-0">{formatCurrency(item.totalPrice)}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+              {cart.length > 0 && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowManualItem(true)} className="w-full text-xs text-emerald-700 hover:bg-emerald-50 gap-1">
+                  <Plus className="w-3.5 h-3.5" /> Adicionar item avulso / serviço
+                </Button>
+              )}
             </div>
 
-            {/* Discount */}
-            <div className="space-y-1">
+            {/* Desconto */}
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label className="text-xs text-zinc-500">Desconto</Label>
-                <div className="flex items-center gap-1 bg-zinc-100 rounded-md p-0.5">
+                <Label className="text-xs text-zinc-500 flex items-center gap-1">
+                  <Percent className="w-3.5 h-3.5" /> Desconto
+                </Label>
+                <div className="flex items-center gap-0.5 bg-zinc-100 rounded-md p-0.5">
                   <button
                     type="button"
                     onClick={() => { setDiscountType('VALUE'); setDiscount(0) }}
-                    className={`px-2 py-0.5 rounded text-xs font-medium transition-colors ${
-                      discountType === 'VALUE' ? 'bg-white text-emerald-700 shadow-sm' : 'text-zinc-500 hover:text-zinc-700'
-                    }`
-                  }
-                  >
-                    R$
-                  </button>
+                    className={`px-2 py-0.5 rounded text-xs font-medium transition-colors ${discountType === 'VALUE' ? 'bg-white text-emerald-700 shadow-sm' : 'text-zinc-500 hover:text-zinc-700'}`}
+                  >R$</button>
                   <button
                     type="button"
                     onClick={() => { setDiscountType('PERCENT'); setDiscount(0) }}
-                    className={`px-2 py-0.5 rounded text-xs font-medium transition-colors ${
-                      discountType === 'PERCENT' ? 'bg-white text-emerald-700 shadow-sm' : 'text-zinc-500 hover:text-zinc-700'
-                    }`
-                  }
-                  >
-                    %
-                  </button>
+                    className={`px-2 py-0.5 rounded text-xs font-medium transition-colors ${discountType === 'PERCENT' ? 'bg-white text-emerald-700 shadow-sm' : 'text-zinc-500 hover:text-zinc-700'}`}
+                  >%</button>
                 </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[5, 10, 15].map((p) => (
+                  <button
+                    key={`pct-${p}`}
+                    type="button"
+                    onClick={() => { setDiscountType('PERCENT'); setDiscount(p) }}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${discountType === 'PERCENT' && discount === p ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-600 border-zinc-200 hover:border-emerald-300'}`}
+                  >{p}%</button>
+                ))}
+                {[10, 20, 50].map((v) => (
+                  <button
+                    key={`val-${v}`}
+                    type="button"
+                    onClick={() => { setDiscountType('VALUE'); setDiscount(v) }}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${discountType === 'VALUE' && discount === v ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-zinc-600 border-zinc-200 hover:border-emerald-300'}`}
+                  >-R$ {v}</button>
+                ))}
               </div>
               <Input
                 type="number"
                 value={discount || ''}
                 onChange={(e) => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
-                placeholder={discountType === 'VALUE' ? '0,00' : '0'}
+                placeholder={discountType === 'VALUE' ? 'Valor em R$' : 'Percentual'}
                 min={0}
                 max={discountType === 'PERCENT' ? 100 : subtotal}
                 step={discountType === 'PERCENT' ? 1 : 0.01}
-                className="h-8 text-sm"
+                className="h-9 text-sm"
               />
-              {discountType === 'PERCENT' && discount > 0 && (
+              {discountValue > 0 && (
                 <p className="text-xs text-zinc-400">
-                  {discount}% = {formatCurrency(discountValue)} de desconto
+                  Desconto de {formatCurrency(discountValue)}{discountType === 'PERCENT' ? ` (${discount}%)` : ''}
                 </p>
               )}
             </div>
 
-            {/* Observation */}
+            {/* Observação */}
             <div className="space-y-1">
               <Label className="text-xs text-zinc-500">Observação</Label>
               <Input
                 value={obs}
                 onChange={(e) => setObs(e.target.value)}
                 placeholder="Observação da venda..."
-                className="h-8 text-sm"
+                className="h-9 text-sm"
               />
             </div>
-
-            <Separator />
-
-            {/* Total */}
-            <div className="flex justify-between items-center">
-              <span className="text-lg font-bold text-zinc-900">Total</span>
-              <span className="text-2xl font-bold text-emerald-700">{formatCurrency(totalAmount)}</span>
-            </div>
           </div>
 
-          {/* Action buttons */}
-          <div className="p-4 space-y-2 border-t border-zinc-100">
-            <Button
-              onClick={() => setShowPayment(true)}
-              disabled={cart.length === 0}
-              className="w-full h-12 text-base font-bold bg-emerald-600 hover:bg-emerald-700 text-white gap-2"
-            >
-              <CreditCard className="w-5 h-5" />
-              Finalizar Venda
-            </Button>
-            <Button
-              variant="outline"
-              onClick={clearCart}
-              disabled={cart.length === 0}
-              className="w-full text-zinc-500 gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Limpar Carrinho
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* ============================================= */}
-      {/* PAYMENT DIALOG */}
-      {/* ============================================= */}
-      <Dialog open={showPayment} onOpenChange={setShowPayment}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-zinc-900">Finalizar Venda</DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            {/* Sale summary */}
-            <div className="p-4 rounded-lg bg-zinc-50 space-y-2">
-              <div className="flex justify-between text-sm">
-                <span className="text-zinc-500">Itens</span>
-                <span className="font-medium">{cart.length}</span>
-              </div>
+          {/* Totais + Pagamento */}
+          <div className="border-t border-zinc-200 bg-zinc-50/60 p-4 space-y-3 shrink-0">
+            <div className="space-y-1">
               <div className="flex justify-between text-sm">
                 <span className="text-zinc-500">Subtotal</span>
-                <span className="font-medium">{formatCurrency(subtotal)}</span>
+                <span className="font-medium text-zinc-900">{formatCurrency(subtotal)}</span>
               </div>
               {discountValue > 0 && (
                 <div className="flex justify-between text-sm">
-                  <span className="text-zinc-500">Desconto {discountType === 'PERCENT' ? `(${discount}%)` : ''}</span>
-                  <span className="text-red-600">-{formatCurrency(discountValue)}</span>
+                  <span className="text-zinc-500">Desconto</span>
+                  <span className="text-red-600 font-medium">-{formatCurrency(discountValue)}</span>
                 </div>
               )}
-              <Separator />
-              <div className="flex justify-between text-lg font-bold">
-                <span>Total</span>
-                <span className="text-emerald-700">{formatCurrency(totalAmount)}</span>
+              <div className="flex justify-between items-baseline pt-1">
+                <span className="text-base font-bold text-zinc-900">Total</span>
+                <span className="text-3xl font-extrabold text-emerald-700 tabular-nums">{formatCurrency(totalAmount)}</span>
               </div>
-              {selectedClientId && (
-                <div className="flex items-center gap-1 text-sm text-zinc-500 pt-1">
-                  <User className="w-3.5 h-3.5" /> {selectedClientName}
-                </div>
-              )}
             </div>
 
-            {/* Payment method selection */}
             <div className="space-y-2">
-              <Label className="text-sm font-medium text-zinc-700">Forma de Pagamento *</Label>
-              <div className="grid grid-cols-3 gap-2">
+              <Label className="text-xs text-zinc-500 flex items-center gap-1">
+                <Wallet className="w-3.5 h-3.5" /> Forma de pagamento
+              </Label>
+              <div className="grid grid-cols-4 gap-1.5">
                 <button
+                  type="button"
                   onClick={() => setPaymentMethod('DINHEIRO')}
-                  className={`flex flex-col items-center gap-1.5 p-4 rounded-xl border-2 transition-all ${
-                    paymentMethod === 'DINHEIRO'
-                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                      : 'border-zinc-200 hover:border-zinc-300 text-zinc-600'
-                  }`}
+                  className={`flex flex-col items-center gap-1 p-2.5 rounded-xl border-2 transition-all ${paymentMethod === 'DINHEIRO' ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-zinc-200 bg-white hover:border-zinc-300 text-zinc-600'}`}
                 >
-                  <Banknote className="w-6 h-6" />
-                  <span className="text-xs font-medium">Dinheiro</span>
+                  <Banknote className="w-5 h-5" /><span className="text-[11px] font-medium">Dinheiro</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setPaymentMethod('PIX')}
-                  className={`flex flex-col items-center gap-1.5 p-4 rounded-xl border-2 transition-all ${
-                    paymentMethod === 'PIX'
-                      ? 'border-blue-500 bg-blue-50 text-blue-700'
-                      : 'border-zinc-200 hover:border-zinc-300 text-zinc-600'
-                  }`}
+                  className={`flex flex-col items-center gap-1 p-2.5 rounded-xl border-2 transition-all ${paymentMethod === 'PIX' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-zinc-200 bg-white hover:border-zinc-300 text-zinc-600'}`}
                 >
-                  <QrCode className="w-6 h-6" />
-                  <span className="text-xs font-medium">PIX</span>
+                  <QrCode className="w-5 h-5" /><span className="text-[11px] font-medium">PIX</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setPaymentMethod('CARTAO')}
-                  className={`flex flex-col items-center gap-1.5 p-4 rounded-xl border-2 transition-all ${
-                    paymentMethod === 'CARTAO'
-                      ? 'border-purple-500 bg-purple-50 text-purple-700'
-                      : 'border-zinc-200 hover:border-zinc-300 text-zinc-600'
-                  }`}
+                  className={`flex flex-col items-center gap-1 p-2.5 rounded-xl border-2 transition-all ${paymentMethod === 'CARTAO' ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-zinc-200 bg-white hover:border-zinc-300 text-zinc-600'}`}
                 >
-                  <CreditCard className="w-6 h-6" />
-                  <span className="text-xs font-medium">Cartão</span>
+                  <CreditCard className="w-5 h-5" /><span className="text-[11px] font-medium">Cartão</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('')}
+                  className={`flex flex-col items-center gap-1 p-2.5 rounded-xl border-2 transition-all ${paymentMethod === '' ? 'border-zinc-800 bg-zinc-100 text-zinc-900' : 'border-zinc-200 bg-white hover:border-zinc-300 text-zinc-600'}`}
+                  title="Lançar a prazo (fiado) — fica em aberto no histórico"
+                >
+                  <Clock className="w-5 h-5" /><span className="text-[11px] font-medium">A prazo</span>
                 </button>
               </div>
             </div>
-          </div>
 
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setShowPayment(false)}>
-              Cancelar
-            </Button>
+            {paymentMethod === 'DINHEIRO' && (
+              <div className="space-y-1.5 rounded-xl border border-emerald-100 bg-white p-3">
+                <Label className="text-xs text-zinc-500 flex items-center gap-1">
+                  <CircleDollarSign className="w-3.5 h-3.5" /> Dinheiro recebido (troco)
+                </Label>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-400 font-bold">R$</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={amountReceived}
+                      onChange={(e) => setAmountReceived(e.target.value)}
+                      placeholder={totalAmount.toFixed(2)}
+                      className="pl-8 h-9 font-semibold"
+                    />
+                  </div>
+                  <div className="flex gap-1">
+                    {[50, 100, 200].map((v) => (
+                      <button key={v} type="button" onClick={() => setAmountReceived(String(v))} className="px-2 py-1.5 rounded-lg bg-zinc-100 hover:bg-emerald-100 text-xs font-semibold text-zinc-700 transition-colors">R$ {v}</button>
+                    ))}
+                  </div>
+                </div>
+                {receivedValue > 0 && trocoInfo.falta > 0 && (
+                  <p className="text-xs font-semibold text-red-600">Falta {formatCurrency(trocoInfo.falta)} para completar o total</p>
+                )}
+                {trocoInfo.troco > 0 && (
+                  <p className="text-sm font-bold text-emerald-700">Troco: {formatCurrency(trocoInfo.troco)}</p>
+                )}
+                {receivedValue >= totalAmount && totalAmount > 0 && trocoInfo.troco === 0 && (
+                  <p className="text-xs text-zinc-400">Sem troco</p>
+                )}
+              </div>
+            )}
+
             <Button
               onClick={handleFinalizeSale}
-              disabled={!paymentMethod || processing}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2 min-w-[140px]"
+              disabled={cart.length === 0 || processing}
+              className="w-full h-13 py-3.5 text-base font-bold bg-emerald-600 hover:bg-emerald-700 text-white gap-2 shadow-sm"
             >
-              {processing ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Check className="w-4 h-4" />
-              )}
-              {processing ? 'Processando...' : 'Confirmar Venda'}
+              {processing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
+              {processing ? 'Finalizando...' : paymentMethod ? `Finalizar · ${formatCurrency(totalAmount)}` : `Lançar a prazo · ${formatCurrency(totalAmount)}`}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <p className="text-[11px] text-zinc-400 text-center hidden lg:block">F9 finaliza · F2 busca peças · ↑↓↵ navega e adiciona</p>
+          </div>
+        </div>
+      </div>
 
       {/* ============================================= */}
       {/* CLIENT PICKER DIALOG */}
@@ -1714,6 +1915,181 @@ export function PDVModule() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* ============================================= */}
+      {/* ITEM AVULSO */}
+      {/* ============================================= */}
+      <Dialog open={showManualItem} onOpenChange={setShowManualItem}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <Plus className="w-5 h-5 text-emerald-600" /> Item avulso
+            </DialogTitle>
+            <p className="text-xs text-zinc-500">Serviço ou produto vendido sem cadastro no estoque (não dá baixa).</p>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Descrição *</Label>
+              <Input
+                value={manualDesc}
+                onChange={(e) => setManualDesc(e.target.value)}
+                placeholder="Ex: Mão de obra freios, lavagem, taxa de entrega..."
+                autoFocus
+                onKeyDown={(e) => { if (e.key === 'Enter') addManualItem() }}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Quantidade *</Label>
+                <Input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={manualQty}
+                  onChange={(e) => setManualQty(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') addManualItem() }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Valor unitário (R$)</Label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-zinc-500 font-bold">R$</span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={manualPrice}
+                    onChange={(e) => setManualPrice(e.target.value)}
+                    placeholder="0,00"
+                    className="pl-9"
+                    onKeyDown={(e) => { if (e.key === 'Enter') addManualItem() }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setShowManualItem(false)}>Cancelar</Button>
+            <Button onClick={addManualItem} disabled={!manualDesc.trim()} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1">
+              <Plus className="w-4 h-4" /> Adicionar à venda
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ============================================= */}
+      {/* ATALHOS */}
+      {/* ============================================= */}
+      <Dialog open={showShortcuts} onOpenChange={setShowShortcuts}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+              <Keyboard className="w-5 h-5 text-emerald-600" /> Atalhos do PDV
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2.5 py-1 text-sm">
+            {[
+              ['F2 ou Ctrl+K', 'Ir para a busca de peças'],
+              ['↑ ↓', 'Navegar pelos resultados'],
+              ['Enter', 'Adicionar peça selecionada (ou bipar o código)'],
+              ['Esc', 'Limpar a busca'],
+              ['F9', 'Finalizar a venda'],
+            ].map(([tecla, acao]) => (
+              <div key={tecla} className="flex items-center justify-between gap-3">
+                <span className="text-zinc-600">{acao}</span>
+                <kbd className="px-2 py-1 text-xs font-bold text-zinc-700 bg-zinc-100 border border-zinc-300 rounded-md shrink-0">{tecla}</kbd>
+              </div>
+            ))}
+            <p className="text-xs text-zinc-400 pt-1">Leitor de código de barras funciona como teclado: bipou o SKU e pausou — o item entra sozinho.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowShortcuts(false)}>Fechar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ============================================= */}
+      {/* SUCESSO PÓS-VENDA (recibo + troco) */}
+      {/* ============================================= */}
+      <Dialog open={showSuccess} onOpenChange={setShowSuccess}>
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="sr-only">Venda finalizada</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col items-center text-center pt-1">
+            <CheckCircle2 className="w-12 h-12 text-emerald-500" />
+            <p className="text-lg font-bold text-zinc-900 mt-1">Venda {lastSale?.number || ''} finalizada!</p>
+            {lastSale?.paymentMethod === 'DINHEIRO' && lastReceived > 0 && (
+              <div className="w-full mt-3 rounded-xl bg-emerald-50 border border-emerald-200 p-3 space-y-1">
+                <div className="flex justify-between text-sm">
+                  <span className="text-zinc-500">Cliente entregou</span>
+                  <span className="font-semibold">{formatCurrency(lastReceived)}</span>
+                </div>
+                <div className="flex justify-between text-base font-bold text-emerald-800">
+                  <span>Troco para devolver</span>
+                  <span>{formatCurrency(lastChange)}</span>
+                </div>
+              </div>
+            )}
+            {lastSale && !lastSale.paymentMethod && (
+              <p className="w-full mt-3 rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800 font-medium">
+                Venda lançada a prazo — ficou em aberto no histórico para receber depois.
+              </p>
+            )}
+          </div>
+
+          {lastSale && authOffice && (
+            <PdvReceipt
+              sale={lastSale}
+              office={{
+                name: authOffice.name || 'KiteOS',
+                cnpj: authOffice.cnpj || '',
+                email: authOffice.email || '',
+                phone: authOffice.phone,
+                address: authOffice.address,
+                city: authOffice.city,
+                state: authOffice.state,
+                logo: authOffice.logo,
+              }}
+              onClose={() => setShowSuccess(false)}
+            />
+          )}
+
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              onClick={() => lastSale && handleEmitNF(lastSale)}
+              disabled={generatingNF || !lastSale}
+              className="gap-1 border-amber-200 text-amber-700 hover:bg-amber-50"
+            >
+              {generatingNF ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />} Emitir NF-e
+            </Button>
+            <Button
+              onClick={() => { setShowSuccess(false); setTimeout(() => searchInputRef.current?.focus(), 100) }}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
+            >
+              <ShoppingCart className="w-4 h-4" /> Nova venda
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Client Invoice Modal (também na tela principal) */}
+      <Dialog open={showClientInvoice} onOpenChange={setShowClientInvoice}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Nota Fiscal de Venda</DialogTitle>
+          </DialogHeader>
+          {clientInvoiceData && (
+            <ClientInvoiceDoc
+              invoice={clientInvoiceData}
+              onClose={() => setShowClientInvoice(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
     </div>
   )
 }
