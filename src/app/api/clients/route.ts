@@ -83,7 +83,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { name, cpfCnpj, email, phone, address, city, state, zipCode, creditLimit, officeId } = body;
+    const { name, cpfCnpj, email, phone, address, city, state, zipCode, creditLimit, birthDate, officeId } = body;
 
     if (!name || !officeId) {
       return NextResponse.json(
@@ -129,6 +129,7 @@ export async function POST(request: NextRequest) {
         state: state ? sanitizeString(state) : null,
         zipCode: zipCode ? sanitizeString(zipCode) : null,
         creditLimit: creditLimit === null || creditLimit === undefined || creditLimit === '' ? null : Math.max(0, Number(creditLimit) || 0),
+        birthDate: birthDate ? new Date(birthDate) : null,
         officeId,
       },
     });

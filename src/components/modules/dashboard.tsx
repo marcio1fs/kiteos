@@ -24,6 +24,9 @@ import {
   Store,
   PiggyBank,
   Users,
+  Bell,
+  Cake,
+  Target,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -42,7 +45,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts'
-import { deltaPct, formatarDelta, resumoEntregas, osParadas, vendasDeHoje, iniciais, saudacaoPorHora, dataExtenso } from '@/lib/dashboard/dashboard-helpers'
+import { deltaPct, formatarDelta, resumoEntregas, osParadas, vendasDeHoje, iniciais, saudacaoPorHora, dataExtenso, progressoMeta, tempoRelativo } from '@/lib/dashboard/dashboard-helpers'
 import { diasAtraso } from '@/lib/os/os-helpers'
 
 // Types
@@ -81,6 +84,20 @@ interface FinancialDashboard {
   overdueCount: number
   pendingCount: number
   cashFlowSummary: { date: string; receitas: number; despesas: number; saldo: number }[]
+}
+
+interface AgendaItem {
+  aniversarios: { clientId: string; name: string; phone: string | null; data: string; emDias: number }[]
+  revisoes: { vehicleId: string; plate: string; brand: string | null; model: string | null; clientName: string | null; data: string; emDias: number; vencida: boolean }[]
+}
+
+interface NotificacaoFeed {
+  id: string
+  type: string
+  title: string
+  message: string | null
+  createdAt: string
+  serviceOrder?: { id: string; number: string; status: string } | null
 }
 
 interface StockAlert {
@@ -182,17 +199,21 @@ export function DashboardModule() {
   const [subscription, setSubscription] = useState<Subscription | null>(null)
   const [sellerSales, setSellerSales] = useState<{ sellerId: string; sellerName: string; totalSales: number; totalAmount: number }[]>([])
   const [salesHoje, setSalesHoje] = useState<{ count: number; total: number }>({ count: 0, total: 0 })
+  const [agenda, setAgenda] = useState<AgendaItem>({ aniversarios: [], revisoes: [] })
+  const [notifs, setNotifs] = useState<NotificacaoFeed[]>([])
 
   const fetchDashboard = useCallback(async () => {
     if (!office?.id) return
     setLoading(true)
     try {
-      const [osRes, financialRes, alertsRes, subsRes, salesRes] = await Promise.all([
+      const [osRes, financialRes, alertsRes, subsRes, salesRes, agendaRes, notifsRes] = await Promise.all([
         apiFetch(`/api/service-orders?officeId=${office.id}`).catch(() => ({ success: false, data: [] })),
         apiFetch(`/api/financial/dashboard?officeId=${office.id}`).catch(() => ({ success: false, data: null })),
         apiFetch(`/api/stock-alerts?officeId=${office.id}`).catch(() => ({ success: false, data: { alerts: [], total: 0 } })),
         apiFetch(`/api/subscriptions?officeId=${office.id}`).catch(() => ({ success: false, data: [] })),
         apiFetch(`/api/sales?officeId=${office.id}&limit=100`).catch(() => ({ success: false, data: [] })),
+        apiFetch(`/api/dashboard/agenda?officeId=${office.id}`).catch(() => ({ success: false, data: null })),
+        apiFetch(`/api/notifications?officeId=${office.id}&limit=6`).catch(() => ({ success: false, data: null })),
       ])
 
       // Process sales per seller + vendas de hoje
@@ -252,6 +273,10 @@ export function DashboardModule() {
           planoAtual: prev?.planoAtual || 'FREE',
         }))
       }
+
+      // Process agenda (aniversários + revisões) e feed de notificações
+      if (agendaRes.success && agendaRes.data) setAgenda(agendaRes.data as AgendaItem)
+      if (notifsRes.success && notifsRes.data) setNotifs((notifsRes.data.notifications as NotificacaoFeed[]) || [])
 
       // Process stock alerts
       if (alertsRes.success && alertsRes.data) {
@@ -350,6 +375,8 @@ export function DashboardModule() {
   const entregas = useMemo(() => resumoEntregas(allOrders, agora), [allOrders, agora])
   const paradas = useMemo(() => osParadas(allOrders, agora).length, [allOrders, agora])
   const finalizadasAguardando = useMemo(() => allOrders.filter((o) => o.status === 'FINALIZADA').length, [allOrders])
+  // Meta mensal de faturamento (Perfil da Oficina)
+  const metaProgresso = progressoMeta(financialData?.totalRecebidoMes ?? 0, office?.monthlyGoal)
   const deltaRecebido = financialData ? deltaPct(financialData.totalRecebidoMes, financialData.totalRecebidoMesAnterior) : null
   const totalOs = osByStatus.reduce((acc, x) => acc + x.count, 0)
   const fluxoReceitas = cashFlow.reduce((acc, d) => acc + d.receitas, 0)
@@ -897,6 +924,207 @@ export function DashboardModule() {
                       </button>
                     )
                   })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* ===== Meta mensal + Atividade recente ===== */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 md:gap-4">
+          {/* Meta mensal */}
+          <Card className="border-zinc-200/60 rounded-2xl">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                    <Target className="w-4 h-4 text-emerald-600" /> Meta do mês
+                  </CardTitle>
+                  <CardDescription className="text-xs text-zinc-400">Faturamento recebido vs. meta</CardDescription>
+                </div>
+                <Button variant="ghost" size="sm" className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 text-xs" onClick={() => setPage('office-profile')}>
+                  Definir <ArrowUpRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-0">
+              {metaProgresso ? (
+                <div className="space-y-3">
+                  <div className="flex items-end justify-between">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wide text-zinc-400">Recebido</p>
+                      <p className="text-xl font-bold text-zinc-900">{formatCurrency(financialData?.totalRecebidoMes ?? 0)}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[11px] uppercase tracking-wide text-zinc-400">Meta</p>
+                      <p className="text-sm font-semibold text-zinc-700">{formatCurrency(metaProgresso.meta)}</p>
+                    </div>
+                  </div>
+                  <div className="h-3 rounded-full bg-zinc-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${metaProgresso.atingida ? 'bg-emerald-500' : 'bg-gradient-to-r from-emerald-500 to-teal-400'}`}
+                      style={{ width: `${metaProgresso.pct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-emerald-700">{metaProgresso.pct}%</span>
+                    <span className="text-zinc-500">
+                      {metaProgresso.atingida
+                        ? '🎉 Meta atingida!'
+                        : `faltam ${formatCurrency(metaProgresso.falta)}`}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-zinc-50 border border-dashed border-zinc-200 p-4 text-center">
+                  <Target className="w-6 h-6 mx-auto mb-2 text-zinc-300" />
+                  <p className="text-sm text-zinc-500">Nenhuma meta definida</p>
+                  <p className="text-xs text-zinc-400 mt-1">Defina uma meta mensal no Perfil da Oficina e acompanhe o progresso aqui.</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Atividade recente */}
+          <Card className="border-zinc-200/60 rounded-2xl lg:col-span-2">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-emerald-600" /> Atividade recente
+                  </CardTitle>
+                  <CardDescription className="text-xs text-zinc-400">Últimas notificações da oficina</CardDescription>
+                </div>
+                <Button variant="ghost" size="sm" className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 text-xs" onClick={() => setPage('notifications')}>
+                  Ver todas <ArrowUpRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-0">
+              {notifs.length === 0 ? (
+                <div className="rounded-xl bg-zinc-50 border border-dashed border-zinc-200 p-4 text-center">
+                  <Bell className="w-6 h-6 mx-auto mb-2 text-zinc-300" />
+                  <p className="text-sm text-zinc-500">Sem atividades recentes</p>
+                  <p className="text-xs text-zinc-400 mt-1">OS finalizadas, aprovações e pagamentos aparecem aqui.</p>
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
+                  {notifs.map((n) => (
+                    <div key={n.id} className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-zinc-50 transition-colors">
+                      <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                        <Bell className="w-4 h-4 text-emerald-600" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-zinc-800 truncate">{n.title}</p>
+                        {n.message && <p className="text-xs text-zinc-500 line-clamp-2">{n.message}</p>}
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          {tempoRelativo(n.createdAt)}
+                          {n.serviceOrder?.number ? ` · OS ${n.serviceOrder.number}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* ===== Aniversários + Revisões ===== */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4">
+          <Card className="border-zinc-200/60 rounded-2xl">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                    <Cake className="w-4 h-4 text-pink-500" /> Aniversários
+                  </CardTitle>
+                  <CardDescription className="text-xs text-zinc-400">Próximos 14 dias</CardDescription>
+                </div>
+                <Button variant="ghost" size="sm" className="text-pink-600 hover:text-pink-700 hover:bg-pink-50 text-xs" onClick={() => setPage('clients')}>
+                  Clientes <ArrowUpRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-0">
+              {agenda.aniversarios.length === 0 ? (
+                <p className="text-sm text-zinc-400 py-4 text-center">Nenhum aniversário nos próximos 14 dias 🎂</p>
+              ) : (
+                <div className="space-y-1">
+                  {agenda.aniversarios.slice(0, 6).map((a) => (
+                    <div key={a.clientId} className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-zinc-50 transition-colors">
+                      <div className="w-9 h-9 rounded-full bg-pink-50 border border-pink-100 flex items-center justify-center shrink-0">
+                        <Cake className="w-4 h-4 text-pink-500" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-zinc-800 truncate">{a.name}</p>
+                        <p className="text-xs text-zinc-400">
+                          {new Date(a.data).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}
+                          {' · '}
+                          {a.emDias === 0 ? 'hoje! 🎉' : a.emDias === 1 ? 'amanhã' : `em ${a.emDias} dias`}
+                        </p>
+                      </div>
+                      {a.phone && (
+                        <a
+                          href={`https://wa.me/55${a.phone.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs font-medium text-emerald-600 hover:text-emerald-700 shrink-0"
+                        >
+                          WhatsApp
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-zinc-200/60 rounded-2xl">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold text-zinc-900 flex items-center gap-2">
+                    <Wrench className="w-4 h-4 text-amber-500" /> Revisões programadas
+                  </CardTitle>
+                  <CardDescription className="text-xs text-zinc-400">Vencidas e próximas 14 dias</CardDescription>
+                </div>
+                <Button variant="ghost" size="sm" className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 text-xs" onClick={() => setPage('clients')}>
+                  Veículos <ArrowUpRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-0">
+              {agenda.revisoes.length === 0 ? (
+                <p className="text-sm text-zinc-400 py-4 text-center">Nenhuma revisão vencida ou nos próximos 14 dias 🔧</p>
+              ) : (
+                <div className="space-y-1">
+                  {agenda.revisoes.slice(0, 6).map((r) => (
+                    <div key={r.vehicleId} className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-zinc-50 transition-colors">
+                      <div className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${r.vencida ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-100'}`}>
+                        <Wrench className={`w-4 h-4 ${r.vencida ? 'text-red-500' : 'text-amber-600'}`} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-zinc-800 truncate">
+                          {r.plate}{r.brand || r.model ? ` · ${[r.brand, r.model].filter(Boolean).join(' ')}` : ''}
+                        </p>
+                        <p className="text-xs text-zinc-400 truncate">
+                          {r.clientName ? `${r.clientName} · ` : ''}
+                          {new Date(r.data).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}
+                        </p>
+                      </div>
+                      <span className={`text-[11px] font-semibold px-2 py-1 rounded-full shrink-0 ${r.vencida ? 'bg-red-50 text-red-600 border border-red-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+                        {r.vencida
+                          ? `vencida há ${Math.abs(r.emDias)}d`
+                          : r.emDias === 0
+                            ? 'hoje'
+                            : r.emDias === 1
+                              ? 'amanhã'
+                              : `em ${r.emDias}d`}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </CardContent>

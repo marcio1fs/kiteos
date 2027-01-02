@@ -104,3 +104,95 @@ export function dataExtenso(agora: Date = new Date()): string {
   const s = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+export interface AniversarioProximo<T> {
+  cliente: T;
+  data: Date;
+  emDias: number;
+}
+
+/** Aniversários dos próximos `dias` dias (inclui virada de ano). */
+export function proximosAniversarios<T extends { birthDate?: string | Date | null }>(
+  clientes: T[],
+  agora: Date = new Date(),
+  dias = 14,
+): AniversarioProximo<T>[] {
+  const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+  const resultado: AniversarioProximo<T>[] = [];
+
+  for (const cliente of clientes) {
+    if (!cliente.birthDate) continue;
+    const nasc = new Date(cliente.birthDate);
+    if (isNaN(nasc.getTime())) continue;
+    let data = new Date(hoje.getFullYear(), nasc.getMonth(), nasc.getDate());
+    if (data.getTime() < hoje.getTime()) {
+      data = new Date(hoje.getFullYear() + 1, nasc.getMonth(), nasc.getDate());
+    }
+    const emDias = Math.round((data.getTime() - hoje.getTime()) / DIA_MS);
+    if (emDias >= 0 && emDias <= dias) resultado.push({ cliente, data, emDias });
+  }
+
+  return resultado.sort((a, b) => a.emDias - b.emDias);
+}
+
+export interface RevisaoProxima<T> {
+  veiculo: T;
+  data: Date;
+  emDias: number;
+  vencida: boolean;
+}
+
+/** Revisões vencidas ou nos próximos `dias` dias (ordenado por urgência). */
+export function revisoesProximas<T extends { nextReviewAt?: string | Date | null }>(
+  veiculos: T[],
+  agora: Date = new Date(),
+  dias = 14,
+): RevisaoProxima<T>[] {
+  const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+  const resultado: RevisaoProxima<T>[] = [];
+
+  for (const veiculo of veiculos) {
+    if (!veiculo.nextReviewAt) continue;
+    const data = new Date(veiculo.nextReviewAt);
+    if (isNaN(data.getTime())) continue;
+    const emDias = Math.round((new Date(data.getFullYear(), data.getMonth(), data.getDate()).getTime() - hoje.getTime()) / DIA_MS);
+    if (emDias <= dias) resultado.push({ veiculo, data, emDias, vencida: emDias < 0 });
+  }
+
+  return resultado.sort((a, b) => a.emDias - b.emDias);
+}
+
+export interface ProgressoMeta {
+  meta: number;
+  pct: number; // 0-100
+  falta: number;
+  atingida: boolean;
+}
+
+/** Progresso da meta mensal (null quando não há meta). */
+export function progressoMeta(recebido: number, meta?: number | string | null): ProgressoMeta | null {
+  const m = Number(meta);
+  if (!meta || !isFinite(m) || m <= 0) return null;
+  const r = Math.max(0, Number(recebido) || 0);
+  return {
+    meta: m,
+    pct: Math.min(100, Math.round((r / m) * 100)),
+    falta: Math.round(Math.max(0, m - r) * 100) / 100,
+    atingida: r >= m,
+  };
+}
+
+/** Tempo relativo curto: "agora há pouco", "há 5min", "há 2h", "ontem", "há 3d" ou dd/mm/aa. */
+export function tempoRelativo(iso: string | Date, agora: Date = new Date()): string {
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return '';
+  const diffMin = Math.floor((agora.getTime() - t) / 60000);
+  if (diffMin < 1) return 'agora há pouco';
+  if (diffMin < 60) return `há ${diffMin}min`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `há ${diffH}h`;
+  const diffD = Math.floor(diffH / 24);
+  if (diffD === 1) return 'ontem';
+  if (diffD < 7) return `há ${diffD}d`;
+  return new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}

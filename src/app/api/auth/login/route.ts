@@ -178,6 +178,7 @@ export async function POST(request: NextRequest) {
           state: user.office.state,
           zipCode: user.office.zipCode,
           logo: user.office.logo,
+          monthlyGoal: user.office.monthlyGoal,
           regimeTributario: user.office.regimeTributario,
           ibsCbsForaDoDas: user.office.ibsCbsForaDoDas,
         },

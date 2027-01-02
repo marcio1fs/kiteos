@@ -110,6 +110,8 @@ export async function PUT(
         ...(body.color !== undefined && { color: body.color || null }),
         ...(body.km !== undefined && { km: body.km || null }),
         ...(body.chassi !== undefined && { chassi: body.chassi || null }),
+        ...(body.lastReviewAt !== undefined && { lastReviewAt: body.lastReviewAt ? new Date(body.lastReviewAt) : null }),
+        ...(body.nextReviewAt !== undefined && { nextReviewAt: body.nextReviewAt ? new Date(body.nextReviewAt) : null }),
         ...(body.clientId !== undefined && { clientId: body.clientId }),
       },
       include: {

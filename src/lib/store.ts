@@ -23,6 +23,7 @@ interface Office {
   state: string | null
   zipCode: string | null
   logo: string | null
+  monthlyGoal?: number | string | null
   // Reforma Tributária (EC 132/2023 / LC 214/2025)
   regimeTributario?: string
   ibsCbsForaDoDas?: boolean
