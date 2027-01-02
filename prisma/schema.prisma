@@ -260,6 +260,7 @@ model ServiceOrder {
   @@index([status])
   @@index([createdAt])
   @@index([officeId, status])
+  @@index([approvalToken])
   @@map("service_orders")
 }
 
