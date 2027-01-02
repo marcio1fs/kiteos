@@ -262,3 +262,33 @@ sistema passar a autorizar notas.
 - **Fase 2:** autorização de NF-e à SEFAZ com grupo IBSCBS (hoje a emissão é
   registro local), DANFE novo leiaute, NFS-e padrão nacional e split payment.
 - **Fase 3 (2029–2033):** percentuais anuais IBS × ICMS/ISS parametrizados.
+
+### Fase 1 — ✅ Implementada (02/01/2027, branch `arena/c296e645-kiteos`)
+
+- **Parâmetros por competência** (`parametrosPorCompetencia` em
+  `src/lib/fiscal/reforma-tributaria.ts`): alíquotas de referência CBS/IBS,
+  PIS/COFINS ativos até fev/2027, IPI zerado a partir de mar/2027 (exceto ZFM)
+  e fator de transição de ICMS/ISS (100% até 2028; 90/80/70/60% em 2029–2032;
+  0% em 2033). As alíquotas do IBS a partir de 2029 ficam parametrizáveis
+  (dependem de lei do Comitê Gestor — Fase 3).
+- **Motor completo do item** (`calcularTributosItem`): produto/serviço com
+  ICMS, IPI, PIS, COFINS, ISSQN + IBS-UF/Mun, CBS e IS, separados em
+  "por dentro" (reduzem o líquido) e "por fora" (só destacam), respeitando o
+  regime da oficina (Simples dentro do DAS zera IBS/CBS na nota).
+- **Simulador fiscal** (tela de NF-e): ganhou campo de **data da operação**;
+  as alíquotas exibidas são as aplicadas pela competência (PIS/COFINS aparecem
+  como extintos e o IPI zerado a partir de mar/2027) e nova seção
+  "Reforma Tributária — IBS/CBS/IS (por fora)" com a fase vigente.
+- **NF-e manual**: IBS/CBS/IS dos itens calculados automaticamente pelo motor
+  (alíquotas da regra fiscal quando existe; CST/`cClassTrib` da peça vinculada
+  ou da regra) e totais + `vNFTot` gravados — na importação de XML continuam
+  prevalecendo os valores do documento do fornecedor.
+- **SPED Fiscal**: `COD_VER` por competência — `019` (2025), `020` (2026) e
+  `021` (2027+, com CNPJ alfanumérico no registro 0000); VL_DOC (C100/D100)
+  inclui IBS/CBS/IS a partir de 2027 (em 2026 permanece o vNF), usando o
+  `vNFTot` do documento quando presente; IBS/CBS/IS ficam fora do valor da
+  operação (VL_OPR/C190), conforme a NT do leiaute. A rota do SPED deixou de
+  forçar a versão `019` e devolve a versão efetivamente usada.
+- **Testes**: 14 novos casos (parâmetros, motor 2026 × mar/2027 × 2030 × ZFM ×
+  Simples, COD_VER e VL_DOC) — suíte fiscal+parser com 57/57 passando.
+  Sem alteração de schema nesta fase (campos já criados na Fase 0).

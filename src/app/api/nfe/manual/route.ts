@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { createAuditLog } from '@/lib/audit';
 import { isValidCNPJ, isValidNCM, isValidCFOP } from '@/lib/server-validators';
 import { requireAuth } from '@/lib/auth';
+import { calcularIbsCbsItem, round2, type CalculoIbsCbs } from '@/lib/fiscal/reforma-tributaria';
 
 export async function POST(request: NextRequest) {
   try {
@@ -47,6 +48,13 @@ export async function POST(request: NextRequest) {
 
     // AUD-H01 FIX: Use authenticated user's ID instead of body parameter
     const authenticatedUserId = auth.payload.userId;
+
+    // Reforma Tributária (Fase 1): regime da oficina para o cálculo
+    // automático de IBS/CBS dos itens (motor por competência)
+    const office = await db.office.findUnique({
+      where: { id: officeId },
+      select: { regimeTributario: true, ibsCbsForaDoDas: true },
+    });
 
     // Need either supplierId or supplierCnpj+razaoSocial
     if (!supplierId && (!supplierCnpj || !supplierRazaoSocial)) {
@@ -138,8 +146,34 @@ export async function POST(request: NextRequest) {
     const descontoValue = desconto || 0;
     const totalNf = subtotal + freteValue + seguroValue - descontoValue + totalValorIpi;
 
-    // Look up tax rules for items
+    // Look up tax rules for items (também alimenta o cálculo IBS/CBS abaixo)
+    interface ItemFiscal {
+      cstIbsCbs: string | null;
+      cClassTrib: string | null;
+      aliqIbsUf?: number;
+      aliqIbsMun?: number;
+      aliqCbs?: number;
+      aliqIs?: number;
+    }
+    const itemFiscal: ItemFiscal[] = [];
     for (const item of items) {
+      const fiscal: ItemFiscal = {
+        cstIbsCbs: item.cstIbsCbs || null,
+        cClassTrib: item.cClassTrib || null,
+      };
+
+      // Fallback: cadastro fiscal da peça vinculada ao item
+      if (item.partId && !fiscal.cstIbsCbs) {
+        const part = await db.part.findFirst({
+          where: { id: item.partId, officeId, deleted: false },
+          select: { cstIbsCbs: true, cClassTrib: true },
+        });
+        if (part) {
+          fiscal.cstIbsCbs = part.cstIbsCbs;
+          fiscal.cClassTrib = part.cClassTrib;
+        }
+      }
+
       if (item.ncm && item.cfop) {
         // AUD-H01 FIX: Scope tax rule lookup by officeId
         const taxRule = await db.taxRule.findFirst({
@@ -154,9 +188,45 @@ export async function POST(request: NextRequest) {
           warnings.push(
             `Item "${item.descricao}" (NCM: ${item.ncm}, CFOP: ${item.cfop}): regra fiscal não encontrada`
           );
+        } else {
+          fiscal.cstIbsCbs = fiscal.cstIbsCbs || taxRule.cstIbsCbs;
+          fiscal.cClassTrib = fiscal.cClassTrib || taxRule.cClassTrib;
+          fiscal.aliqIbsUf = Number(taxRule.aliqIbsUf);
+          fiscal.aliqIbsMun = Number(taxRule.aliqIbsMun);
+          fiscal.aliqCbs = Number(taxRule.aliqCbs);
+          fiscal.aliqIs = Number(taxRule.aliqIs);
         }
       }
+      itemFiscal.push(fiscal);
     }
+
+    // Reforma Tributária: IBS/CBS/IS automáticos por item (motor por competência).
+    // Na importação de XML prevalecem os valores do documento do fornecedor;
+    // aqui são estimados pelas alíquotas da regra fiscal ou de referência.
+    const competencia = new Date(dataEmissao);
+    const itensCalculados: Array<{ calc: CalculoIbsCbs; valorIs: number; cstIbsCbs: string | null; cClassTrib: string | null }> =
+      items.map((item: { valorTotal: number }, idx: number) => {
+      const f = itemFiscal[idx];
+      const calc = calcularIbsCbsItem({
+        valorOperacao: item.valorTotal,
+        regimeTributario: office?.regimeTributario,
+        ibsCbsForaDoDas: office?.ibsCbsForaDoDas,
+        competencia,
+        cstIbsCbs: f.cstIbsCbs,
+        aliqIbsUf: f.aliqIbsUf,
+        aliqIbsMun: f.aliqIbsMun,
+        aliqCbs: f.aliqCbs,
+      });
+      const valorIs = round2(((item.valorTotal || 0) * (f.aliqIs ?? 0)) / 100);
+      return { calc, valorIs, cstIbsCbs: f.cstIbsCbs, cClassTrib: f.cClassTrib };
+    });
+    const totalBaseIbsCbs = itensCalculados.reduce((sum: number, c) => sum + c.calc.base, 0);
+    const totalValorIbsUf = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorIbsUf, 0);
+    const totalValorIbsMun = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorIbsMun, 0);
+    const totalValorIbs = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorIbs, 0);
+    const totalValorCbs = itensCalculados.reduce((sum: number, c) => sum + c.calc.valorCbs, 0);
+    const totalValorIs = itensCalculados.reduce((sum: number, c) => sum + c.valorIs, 0);
+    const vNFTot = round2(totalNf + totalValorIbs + totalValorCbs + totalValorIs);
 
     // Create Invoice with Items
     const invoice = await db.invoice.create({
@@ -176,6 +246,14 @@ export async function POST(request: NextRequest) {
         valorIpi: totalValorIpi,
         valorPis: totalValorPis,
         valorCofins: totalValorCofins,
+        // Reforma Tributária — totais automáticos (Fase 1)
+        baseIbsCbs: totalBaseIbsCbs,
+        valorIbsUf: totalValorIbsUf,
+        valorIbsMun: totalValorIbsMun,
+        valorIbs: totalValorIbs,
+        valorCbs: totalValorCbs,
+        valorIs: totalValorIs,
+        vNFTot,
         totalNf,
         status: 'IMPORTADA',
         observacao: observacao || null,
@@ -190,6 +268,8 @@ export async function POST(request: NextRequest) {
             cfop: string;
             cst?: string;
             csosn?: string;
+            cstIbsCbs?: string;
+            cClassTrib?: string;
             quantidade: number;
             unidade?: string;
             valorUnitario: number;
@@ -201,7 +281,7 @@ export async function POST(request: NextRequest) {
             valorCofins?: number;
             lote?: string;
             localizacao?: string;
-          }) => ({
+          }, idx: number) => ({
             partId: item.partId || null,
             sku: item.sku || null,
             descricao: item.descricao,
@@ -218,6 +298,18 @@ export async function POST(request: NextRequest) {
             valorIpi: item.valorIpi || 0,
             valorPis: item.valorPis || 0,
             valorCofins: item.valorCofins || 0,
+            // Reforma Tributária — IBS/CBS/IS calculados (Fase 1)
+            cstIbsCbs: itensCalculados[idx].cstIbsCbs,
+            cClassTrib: itensCalculados[idx].cClassTrib,
+            baseIbsCbs: itensCalculados[idx].calc.base,
+            aliqIbsUf: itensCalculados[idx].calc.aliqIbsUf,
+            valorIbsUf: itensCalculados[idx].calc.valorIbsUf,
+            aliqIbsMun: itensCalculados[idx].calc.aliqIbsMun,
+            valorIbsMun: itensCalculados[idx].calc.valorIbsMun,
+            valorIbs: itensCalculados[idx].calc.valorIbs,
+            aliqCbs: itensCalculados[idx].calc.aliqCbs,
+            valorCbs: itensCalculados[idx].calc.valorCbs,
+            valorIs: itensCalculados[idx].valorIs,
             lote: item.lote || null,
             localizacao: item.localizacao || null,
             officeId,
@@ -250,6 +342,8 @@ export async function POST(request: NextRequest) {
         numero,
         supplierId: supplier.id,
         totalNf,
+        valorIbs: totalValorIbs,
+        valorCbs: totalValorCbs,
         itemCount: items.length,
       }),
       userId: authenticatedUserId,

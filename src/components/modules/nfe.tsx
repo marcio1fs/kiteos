@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useAuthStore, apiFetch } from '@/lib/store'
 import { maskCNPJ, maskNCM, maskCFOP, validateCNPJ, validateNCM, validateCFOP } from '@/lib/validators'
+import { calcularTributosItem } from '@/lib/fiscal/reforma-tributaria'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -423,6 +424,7 @@ export function NFeModule() {
   const [simAliqPis, setSimAliqPis] = useState<number>(1.65)
   const [simAliqCofins, setSimAliqCofins] = useState<number>(7.6)
   const [simAliqIssqn, setSimAliqIssqn] = useState<number>(5)
+  const [simCompetencia, setSimCompetencia] = useState<string>(() => new Date().toISOString().split('T')[0])
 
   const fetchTaxRules = useCallback(async () => {
     if (!officeId) return
@@ -1668,6 +1670,19 @@ export function NFeModule() {
                     />
                   </div>
 
+                  <div className="space-y-1">
+                    <Label className="text-xs">Data da Operação (competência)</Label>
+                    <Input
+                      type="date"
+                      value={simCompetencia}
+                      onChange={(e) => setSimCompetencia(e.target.value)}
+                      className="text-xs bg-white"
+                    />
+                    <p className="text-[11px] text-zinc-500">
+                      Define a fase da Reforma Tributária: teste em 2026; a partir de mar/2027, CBS cheia com PIS/COFINS extintos e IPI zerado.
+                    </p>
+                  </div>
+
                   {simType === 'PRODUTO' ? (
                     <>
                       <div className="grid grid-cols-2 gap-2">
@@ -1756,12 +1771,25 @@ export function NFeModule() {
                 {/* Calculation Results Column */}
                 <div className="lg:col-span-2 space-y-4">
                   {(() => {
-                    const icmsVal = simType === 'PRODUTO' ? simValor * (simAliqIcms / 100) : 0
-                    const ipiVal = simType === 'PRODUTO' ? simValor * (simAliqIpi / 100) : 0
-                    const pisVal = simValor * (simAliqPis / 100)
-                    const cofinsVal = simValor * (simAliqCofins / 100)
-                    const issqnVal = simType === 'SERVICO' ? simValor * (simAliqIssqn / 100) : 0
-                    const totalImpostosSim = icmsVal + ipiVal + pisVal + cofinsVal + issqnVal
+                    // Fase 1: motor por competência (Reforma Tributária — EC 132/2023 / LC 214/2025)
+                    const calcSim = calcularTributosItem({
+                      tipo: simType,
+                      valor: simValor,
+                      competencia: simCompetencia,
+                      regimeTributario: office?.regimeTributario,
+                      ibsCbsForaDoDas: office?.ibsCbsForaDoDas,
+                      aliqIcms: simAliqIcms,
+                      aliqIpi: simAliqIpi,
+                      aliqPis: simAliqPis,
+                      aliqCofins: simAliqCofins,
+                      aliqIssqn: simAliqIssqn,
+                    })
+                    const icmsVal = calcSim.icms
+                    const ipiVal = calcSim.ipi
+                    const pisVal = calcSim.pis
+                    const cofinsVal = calcSim.cofins
+                    const issqnVal = calcSim.issqn
+                    const totalImpostosSim = calcSim.totalPorDentro
                     const liquidaVal = simValor - totalImpostosSim
                     const cargaEfetivaPct = simValor > 0 ? (totalImpostosSim / simValor) * 100 : 0
 
@@ -1776,6 +1804,7 @@ export function NFeModule() {
                             <p className="text-xs font-semibold text-amber-800 uppercase">Total Tributos (R$)</p>
                             <h3 className="text-2xl font-bold text-amber-900 mt-1">{formatCurrency(totalImpostosSim)}</h3>
                             <p className="text-xs text-amber-700 font-semibold mt-0.5">{cargaEfetivaPct.toFixed(2)}% da operação</p>
+                            <p className="text-xs text-amber-700 mt-0.5">+ IBS/CBS/IS por fora: {formatCurrency(calcSim.totalIbsCbsIs)}</p>
                           </div>
                           <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl">
                             <p className="text-xs font-semibold text-blue-800 uppercase">Valor Líquido pós Impostos</p>
@@ -1790,29 +1819,67 @@ export function NFeModule() {
                             {simType === 'PRODUTO' ? (
                               <>
                                 <div className="p-3 bg-zinc-50 rounded-lg border">
-                                  <span className="text-zinc-500 block">ICMS ({simAliqIcms}%)</span>
+                                  <span className="text-zinc-500 block">ICMS ({calcSim.aliquotasAplicadas.icms}%)</span>
                                   <span className="text-sm font-bold text-blue-700 mt-0.5 block">{formatCurrency(icmsVal)}</span>
                                 </div>
                                 <div className="p-3 bg-zinc-50 rounded-lg border">
-                                  <span className="text-zinc-500 block">IPI ({simAliqIpi}%)</span>
+                                  <span className="text-zinc-500 block">IPI ({calcSim.aliquotasAplicadas.ipi}%){calcSim.parametros.ipiZerado ? ' — zerado' : ''}</span>
                                   <span className="text-sm font-bold text-purple-700 mt-0.5 block">{formatCurrency(ipiVal)}</span>
                                 </div>
                               </>
                             ) : (
                               <div className="p-3 bg-zinc-50 rounded-lg border">
-                                <span className="text-zinc-500 block">ISSQN Municipal ({simAliqIssqn}%)</span>
+                                <span className="text-zinc-500 block">ISSQN Municipal ({calcSim.aliquotasAplicadas.issqn}%)</span>
                                 <span className="text-sm font-bold text-emerald-700 mt-0.5 block">{formatCurrency(issqnVal)}</span>
                               </div>
                             )}
                             <div className="p-3 bg-zinc-50 rounded-lg border">
-                              <span className="text-zinc-500 block">PIS ({simAliqPis}%)</span>
+                              <span className="text-zinc-500 block">PIS ({calcSim.aliquotasAplicadas.pis}%){!calcSim.parametros.pisCofinsAtivos ? ' — extinto' : ''}</span>
                               <span className="text-sm font-bold text-amber-700 mt-0.5 block">{formatCurrency(pisVal)}</span>
                             </div>
                             <div className="p-3 bg-zinc-50 rounded-lg border">
-                              <span className="text-zinc-500 block">COFINS ({simAliqCofins}%)</span>
+                              <span className="text-zinc-500 block">COFINS ({calcSim.aliquotasAplicadas.cofins}%){!calcSim.parametros.pisCofinsAtivos ? ' — extinto' : ''}</span>
                               <span className="text-sm font-bold text-emerald-700 mt-0.5 block">{formatCurrency(cofinsVal)}</span>
                             </div>
                           </div>
+                        </div>
+
+                        {/* Reforma Tributária — IBS/CBS/IS por fora (Fase 1) */}
+                        <div className="border border-teal-200 rounded-xl p-4 space-y-3 bg-teal-50/50">
+                          <div className="flex items-center justify-between">
+                            <h4 className="font-bold text-sm text-zinc-900">Reforma Tributária — IBS/CBS/IS (por fora)</h4>
+                            <Badge variant="outline" className="bg-white text-teal-700 border-teal-300 text-[10px]">
+                              {calcSim.parametros.fase}
+                            </Badge>
+                          </div>
+                          {calcSim.dentroDoDas ? (
+                            <p className="text-xs text-teal-800">
+                              Regime Simples Nacional: IBS/CBS recolhidos <strong>dentro do DAS</strong> — não são destacados com valores próprios na nota.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                              <div className="p-3 bg-white rounded-lg border">
+                                <span className="text-zinc-500 block">IBS-UF ({calcSim.aliquotasAplicadas.ibsUf}%)</span>
+                                <span className="text-sm font-bold text-teal-700 mt-0.5 block">{formatCurrency(calcSim.ibsUf)}</span>
+                              </div>
+                              <div className="p-3 bg-white rounded-lg border">
+                                <span className="text-zinc-500 block">IBS-Mun ({calcSim.aliquotasAplicadas.ibsMun}%)</span>
+                                <span className="text-sm font-bold text-teal-700 mt-0.5 block">{formatCurrency(calcSim.ibsMun)}</span>
+                              </div>
+                              <div className="p-3 bg-white rounded-lg border">
+                                <span className="text-zinc-500 block">CBS ({calcSim.aliquotasAplicadas.cbs}%)</span>
+                                <span className="text-sm font-bold text-cyan-700 mt-0.5 block">{formatCurrency(calcSim.cbs)}</span>
+                              </div>
+                              <div className="p-3 bg-white rounded-lg border">
+                                <span className="text-zinc-500 block">IS ({calcSim.aliquotasAplicadas.is}%)</span>
+                                <span className="text-sm font-bold text-amber-700 mt-0.5 block">{formatCurrency(calcSim.is)}</span>
+                              </div>
+                            </div>
+                          )}
+                          <p className="text-[11px] text-zinc-500">
+                            IBS/CBS são calculados por fora do preço: não reduzem o valor líquido acima, apenas são destacados no documento.
+                            {!calcSim.parametros.pisCofinsAtivos && ' PIS/COFINS extintos e IPI zerado a partir de mar/2027.'}
+                          </p>
                         </div>
                       </>
                     )

@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/auth'
 import { createAuditLog } from '@/lib/audit'
 import { applyRateLimit } from '@/lib/sefaz/rate-limiter'
 import { generateSpedFiscal, type SpedGeneratorConfig } from '@/lib/sped'
+import { codVerEfdPorCompetencia } from '@/lib/fiscal/reforma-tributaria'
 
 export async function POST(request: NextRequest) {
   try {
@@ -76,8 +77,11 @@ export async function POST(request: NextRequest) {
     const config: SpedGeneratorConfig = {
       officeId,
       competencia,
-      versao: versao || '019',
+      // Sem versão explícita, o gerador usa o leiaute da competência
+      // (019/2025, 020/2026, 021/2027+) — Reforma Tributária (LC 214/2025)
+      versao: versao || undefined,
     }
+    const versaoEfetiva = versao || codVerEfdPorCompetencia(`${competencia.slice(0, 4)}-${competencia.slice(4, 6)}-01`)
 
     const result = await generateSpedFiscal(config)
 
@@ -141,7 +145,7 @@ export async function POST(request: NextRequest) {
       entity: 'SpedRegistro',
       details: JSON.stringify({
         competencia,
-        versao: config.versao,
+        versao: versaoEfetiva,
         totalLinhas: result.totalLinhas,
         totalRegistros: result.totalRegistros,
       }),
@@ -153,7 +157,7 @@ export async function POST(request: NextRequest) {
       success: true,
       data: {
         competencia,
-        versao: config.versao,
+        versao: versaoEfetiva,
         conteudo: result.conteudo,
         totalLinhas: result.totalLinhas,
         totalRegistros: result.totalRegistros,

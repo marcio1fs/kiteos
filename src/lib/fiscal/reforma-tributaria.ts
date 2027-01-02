@@ -4,10 +4,12 @@
  * Constantes e helpers de IBS/CBS/IS conforme a NT 2025.002-RTC (NF-e/NFC-e)
  * e o padrão nacional de NFS-e.
  *
- * Fase 0 (esta etapa): cadastro fiscal (CST + cClassTrib + alíquotas),
- * regime tributário da oficina e leitura do grupo IBSCBS na importação de XML.
- * O motor de emissão (autorização SEFAZ) e o split payment são fases seguintes
- * — ver docs/levantamento-fiscal-reforma-tributaria.md.
+ * Fase 0: cadastro fiscal (CST + cClassTrib + alíquotas), regime tributário
+ * da oficina e leitura do grupo IBSCBS na importação de XML.
+ * Fase 1 (esta etapa): parâmetros por competência (transição 2026–2033),
+ * cálculo completo de tributos do item, motor do simulador fiscal e regras
+ * do SPED (leiautes 020/021). A autorização de emissão na SEFAZ e o split
+ * payment são fases seguintes — ver docs/levantamento-fiscal-reforma-tributaria.md.
  */
 
 // ============================================================================
@@ -144,25 +146,68 @@ export interface AliquotasReferencia {
  *   quando o Comitê Gestor publicar as alíquotas (TODO fase 3).
  */
 export function aliquotasReferencia(competencia: Date | string): AliquotasReferencia {
+  const p = parametrosPorCompetencia(competencia);
+  return { cbs: p.cbsRef, ibsUf: p.ibsUfRef, ibsMun: p.ibsMunRef, fase: p.fase };
+}
+
+// ============================================================================
+// Parâmetros por competência (transição 2026–2033)
+// ============================================================================
+
+export interface ParametrosCompetencia {
+  /** Descrição da fase da transição */
+  fase: string;
+  /** Alíquota de referência CBS (%) */
+  cbsRef: number;
+  /** Alíquota de referência IBS-UF (%) */
+  ibsUfRef: number;
+  /** Alíquota de referência IBS-Mun (%) */
+  ibsMunRef: number;
+  /** PIS/COFINS vigentes (extintos a partir de 1º/3/2027) */
+  pisCofinsAtivos: boolean;
+  /** IPI zerado (a partir de 1º/3/2027, exceto Zona Franca de Manaus) */
+  ipiZerado: boolean;
+  /**
+   * Fator remanescente do ICMS na transição (EC 132/2023, ADCT):
+   * 100% até 2028; 90/80/70/60% em 2029–2032; 0% a partir de 2033.
+   * Aplicar sobre a alíquota de ICMS da operação/simulação.
+   */
+  fatorIcms: number;
+  /** Fator remanescente do ISS na transição (mesma escada do ICMS) */
+  fatorIss: number;
+}
+
+/**
+ * Parâmetros da transição da reforma tributária para uma data de operação.
+ * As alíquotas de referência do IBS a partir de 2029 dependem de lei ainda
+ * não publicada (Comitê Gestor/Senado) — ficam zeradas e sinalizadas na fase
+ * até serem parametrizadas (Fase 3).
+ */
+export function parametrosPorCompetencia(competencia: Date | string): ParametrosCompetencia {
   const data = typeof competencia === 'string' ? new Date(competencia) : competencia;
   const ano = data.getUTCFullYear();
   const mes = data.getUTCMonth(); // 0-11
 
+  const fatorTransicao =
+    ano <= 2028 ? 1 :
+    ano === 2029 ? 0.9 :
+    ano === 2030 ? 0.8 :
+    ano === 2031 ? 0.7 :
+    ano === 2032 ? 0.6 : 0;
+
   if (isNaN(data.getTime()) || ano < 2026) {
-    return { cbs: 0, ibsUf: 0, ibsMun: 0, fase: 'Pré-reforma' };
+    return { fase: 'Pré-reforma', cbsRef: 0, ibsUfRef: 0, ibsMunRef: 0, pisCofinsAtivos: true, ipiZerado: false, fatorIcms: 1, fatorIss: 1 };
   }
   if (ano === 2026 || (ano === 2027 && mes < 2)) {
-    return { cbs: 0.9, ibsUf: 0.1, ibsMun: 0, fase: 'Teste (2026–fev/2027)' };
+    return { fase: 'Teste (2026–fev/2027)', cbsRef: 0.9, ibsUfRef: 0.1, ibsMunRef: 0, pisCofinsAtivos: true, ipiZerado: false, fatorIcms: 1, fatorIss: 1 };
   }
   if (ano <= 2028) {
-    return { cbs: 10.4, ibsUf: 0.05, ibsMun: 0.05, fase: 'Cobrança CBS + IBS residual (2027–2028)' };
+    return { fase: 'Cobrança CBS + IBS residual (2027–2028)', cbsRef: 10.4, ibsUfRef: 0.05, ibsMunRef: 0.05, pisCofinsAtivos: false, ipiZerado: true, fatorIcms: 1, fatorIss: 1 };
   }
   if (ano <= 2032) {
-    // Transição IBS × ICMS/ISS: IBS crescente, CBS na referência cheia.
-    // TODO: parametrizar os percentuais anuais do IBS quando definidos em norma.
-    return { cbs: 10.5, ibsUf: 0, ibsMun: 0, fase: 'Transição IBS (2029–2032) — alíquotas a parametrizar' };
+    return { fase: 'Transição IBS (2029–2032) — alíquotas a parametrizar', cbsRef: 10.5, ibsUfRef: 0, ibsMunRef: 0, pisCofinsAtivos: false, ipiZerado: true, fatorIcms: fatorTransicao, fatorIss: fatorTransicao };
   }
-  return { cbs: 10.5, ibsUf: 0, ibsMun: 0, fase: 'IBS/CBS integral (2033+) — alíquotas a parametrizar' };
+  return { fase: 'IBS/CBS integral (2033+) — alíquotas a parametrizar', cbsRef: 10.5, ibsUfRef: 0, ibsMunRef: 0, pisCofinsAtivos: false, ipiZerado: true, fatorIcms: 0, fatorIss: 0 };
 }
 
 // ============================================================================
@@ -195,7 +240,7 @@ export interface CalculoIbsCbs {
   dentroDoDas: boolean;
 }
 
-function round2(v: number): number {
+export function round2(v: number): number {
   return Math.round((v + Number.EPSILON) * 100) / 100;
 }
 
@@ -261,4 +306,174 @@ export function calcularIbsCbsItem(input: CalculoIbsCbsInput): CalculoIbsCbs {
     valorCbs,
     dentroDoDas: false,
   };
+}
+
+// ============================================================================
+// Cálculo completo de tributos do item por competência (Fase 1)
+// ============================================================================
+
+export interface CalculoTributosItemInput {
+  tipo: 'PRODUTO' | 'SERVICO';
+  valor: number;
+  competencia: Date | string;
+  regimeTributario?: string | null;
+  ibsCbsForaDoDas?: boolean;
+  /** Operação com Zona Franca de Manaus (mantém IPI após a reforma) */
+  zonaFrancaManaus?: boolean;
+  aliqIcms?: number;
+  aliqIpi?: number;
+  aliqPis?: number;
+  aliqCofins?: number;
+  aliqIssqn?: number;
+  aliqIbsUf?: number;
+  aliqIbsMun?: number;
+  aliqCbs?: number;
+  aliqIs?: number;
+  cstIbsCbs?: string | null;
+}
+
+export interface CalculoTributosItem {
+  icms: number;
+  ipi: number;
+  pis: number;
+  cofins: number;
+  issqn: number;
+  ibsUf: number;
+  ibsMun: number;
+  ibs: number;
+  cbs: number;
+  is: number;
+  /** Tributos "por dentro" (ICMS/IPI/PIS/COFINS/ISSQN) — reduzem o líquido */
+  totalPorDentro: number;
+  /** IBS/CBS/IS "por fora" — destacados, não reduzem o valor da operação */
+  totalIbsCbsIs: number;
+  dentroDoDas: boolean;
+  parametros: ParametrosCompetencia;
+  aliquotasAplicadas: {
+    icms: number;
+    ipi: number;
+    pis: number;
+    cofins: number;
+    issqn: number;
+    ibsUf: number;
+    ibsMun: number;
+    cbs: number;
+    is: number;
+  };
+}
+
+/**
+ * Motor de cálculo por competência (Fase 1): aplica a transição da reforma
+ * sobre as alíquotas do item — PIS/COFINS extintos e IPI zerado a partir de
+ * 1º/3/2027 (exceto ZFM), redução escalonada de ICMS/ISS em 2029–2032 e
+ * IBS/CBS calculados "por fora" (valores de referência ou da regra fiscal).
+ *
+ * Simplificação herdada do simulador atual: ICMS/IPI/PIS/COFINS/ISSQN são
+ * calculados como valor × alíquota (sem base reduzida/ST). O motor de
+ * emissão (Fase 2) refinará bases por CST/cClassTrib.
+ */
+export function calcularTributosItem(input: CalculoTributosItemInput): CalculoTributosItem {
+  const valor = round2(input.valor || 0);
+  const parametros = parametrosPorCompetencia(input.competencia);
+
+  const aliqIcms = (input.aliqIcms ?? 0) * parametros.fatorIcms;
+  const aliqIssqn = (input.aliqIssqn ?? 0) * parametros.fatorIss;
+  const aliqIpi = parametros.ipiZerado && !input.zonaFrancaManaus ? 0 : (input.aliqIpi ?? 0);
+  const aliqPis = parametros.pisCofinsAtivos ? (input.aliqPis ?? 0) : 0;
+  const aliqCofins = parametros.pisCofinsAtivos ? (input.aliqCofins ?? 0) : 0;
+
+  const icms = input.tipo === 'PRODUTO' ? round2((valor * aliqIcms) / 100) : 0;
+  const issqn = input.tipo === 'SERVICO' ? round2((valor * aliqIssqn) / 100) : 0;
+  const ipi = input.tipo === 'PRODUTO' ? round2((valor * aliqIpi) / 100) : 0;
+  const pis = round2((valor * aliqPis) / 100);
+  const cofins = round2((valor * aliqCofins) / 100);
+
+  const ibsCbs = calcularIbsCbsItem({
+    valorOperacao: valor,
+    regimeTributario: input.regimeTributario,
+    ibsCbsForaDoDas: input.ibsCbsForaDoDas,
+    competencia: input.competencia,
+    aliqIbsUf: input.aliqIbsUf,
+    aliqIbsMun: input.aliqIbsMun,
+    aliqCbs: input.aliqCbs,
+    cstIbsCbs: input.cstIbsCbs,
+  });
+
+  const aliqIs = input.aliqIs ?? 0;
+  const is = round2((valor * aliqIs) / 100);
+
+  return {
+    icms,
+    ipi,
+    pis,
+    cofins,
+    issqn,
+    ibsUf: ibsCbs.valorIbsUf,
+    ibsMun: ibsCbs.valorIbsMun,
+    ibs: ibsCbs.valorIbs,
+    cbs: ibsCbs.valorCbs,
+    is,
+    totalPorDentro: round2(icms + ipi + pis + cofins + issqn),
+    totalIbsCbsIs: round2(ibsCbs.valorIbs + ibsCbs.valorCbs + is),
+    dentroDoDas: ibsCbs.dentroDoDas,
+    parametros,
+    aliquotasAplicadas: {
+      icms: aliqIcms,
+      ipi: aliqIpi,
+      pis: aliqPis,
+      cofins: aliqCofins,
+      issqn: aliqIssqn,
+      ibsUf: ibsCbs.aliqIbsUf,
+      ibsMun: ibsCbs.aliqIbsMun,
+      cbs: ibsCbs.aliqCbs,
+      is: aliqIs,
+    },
+  };
+}
+
+// ============================================================================
+// SPED Fiscal (EFD ICMS/IPI) — leiautes 020 (2026) e 021 (2027+)
+// ============================================================================
+
+/**
+ * COD_VER do registro 0000 da EFD ICMS/IPI por competência:
+ * 018 (2024), 019 (2025), 020 (2026 — NT 2025.001), 021 (2027+ — NT 2026.001).
+ */
+export function codVerEfdPorCompetencia(competencia: Date | string): string {
+  const data = typeof competencia === 'string' ? new Date(competencia) : competencia;
+  const ano = data.getUTCFullYear();
+  if (isNaN(data.getTime())) return '019';
+  if (ano >= 2027) return '021';
+  if (ano === 2026) return '020';
+  if (ano === 2025) return '019';
+  if (ano === 2024) return '018';
+  return '019';
+}
+
+/**
+ * Valor do documento (VL_DOC dos registros C100/D100) na EFD.
+ *
+ * A EFD não apura IBS/CBS/IS, mas a partir de 2027 os valores desses
+ * tributos entram no VL_DOC e ficam fora do valor da operação (VL_OPR).
+ * Em 2026 (leiaute 020) o VL_DOC permanece sem os novos tributos.
+ * Quando o documento traz vNFTot (XML com IBSCBSTot), ele é usado direto.
+ */
+export function valorDocumentoEfd(input: {
+  competencia: Date | string;
+  valorDocumento: number;
+  vNFTot?: number | null;
+  valorIbs?: number;
+  valorCbs?: number;
+  valorIs?: number;
+}): number {
+  const data = typeof input.competencia === 'string' ? new Date(input.competencia) : input.competencia;
+  if (isNaN(data.getTime()) || data.getUTCFullYear() < 2027) {
+    return round2(input.valorDocumento || 0);
+  }
+  if (input.vNFTot && input.vNFTot > 0) {
+    return round2(input.vNFTot);
+  }
+  return round2(
+    (input.valorDocumento || 0) + (input.valorIbs || 0) + (input.valorCbs || 0) + (input.valorIs || 0)
+  );
 }
